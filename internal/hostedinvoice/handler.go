@@ -1,39 +1,24 @@
-// Package hostedinvoice serves the public /v1/public/invoices/* surface —
-// Stripe's hosted_invoice_url equivalent. The token in the URL is the sole
-// credential: no API key, no session cookie. That matches the industry
-// standard (Stripe, Lago, Orb, Paddle classic) so email CTAs from T0-16
-// can link straight here without the end customer needing an account.
+// Package hostedinvoice serves the public page of an invoice, under
+// /v1/public/invoices: view it, pay it, download its PDF. The token in the URL
+// is the only credential, so a link in an email works for a customer who has
+// no account.
 //
-// Token resolution runs cross-tenant under TxBypass because the handler
-// cannot set a tenant context before it knows which tenant the token
-// belongs to. Cross-tenant probing isn't feasible: the token carries 256
-// bits of entropy and the underlying column is UNIQUE indexed (see
-// migration 0048). Once the invoice is resolved, every subsequent read
-// uses that invoice's tenant.
+// The invoice is looked up under TxBypass, because its tenant is not known
+// before. The token is 256 random bits, so no one can guess one. Every read
+// after that is for the invoice's own tenant and mode.
 //
-// Industry-standard semantics:
-//   - Persistent URL: view remains accessible as long as the invoice
-//     exists. Paid and voided invoices stay viewable (customers expect to
-//     revisit past invoices for their records) but the Pay action is
-//     disabled.
-//   - Drafts never leak: a token is minted at finalize, and the view
-//     returns 404 for a draft. The one exception is an unpaid top-up, which
-//     gets its token at create: its page is where the customer buys the
-//     credit, and the payment issues it.
-//   - Safe projection of tenant branding only: company name, logo URL,
-//     brand color, support URL, and registered-business address — enough
-//     for customer-facing trust, nothing that could aid a cross-tenant
-//     data probe. Tax IDs, invoice-numbering settings, tax configuration,
-//     and internal flags stay hidden.
-//   - Bill-to block mirrors what the PDF renders so the on-screen view
-//     and the downloadable PDF match.
-//   - Pay flow hands off to Stripe Checkout (mode=payment) for PCI-scope
-//     offload and automatic wallet (Apple Pay / Google Pay) support.
+// Rules:
 //
-// Dependencies are declared as narrow interfaces so the handler can be
-// tested with in-memory fakes and coupling flows one way: hostedinvoice
-// consumes invoice, customer, settings, credit-note, and the Stripe payment page,
-// never the reverse.
+//   - The link works as long as the invoice exists. A paid or void invoice can
+//     be viewed but not paid.
+//   - A draft is a 404, except an unpaid top-up, whose page is where it is
+//     paid.
+//   - Of the tenant, the page shows only the name, logo, color, support link
+//     and address. Of the invoice, it shows what the PDF shows.
+//   - Paying happens on Stripe's own page, so no card data reaches Hardcount.
+//
+// This package uses invoice, customer, settings, credit notes and Stripe
+// through small interfaces. None of them may import it.
 package hostedinvoice
 
 import (
@@ -57,72 +42,62 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/weblink"
 )
 
-// InvoiceResolver covers the invoice reads the hosted page needs.
-// GetByPublicToken returns the invoice + its livemode (the second
-// return), looked up under TxBypass since the public route is
-// unauthenticated and has no tenant context yet. The livemode is what
-// resolveInvoice pins on the request context so every downstream
-// RLS-scoped read (line items, customer, settings) hits the right rows.
+// InvoiceResolver reads invoices. GetByPublicToken finds one by its token,
+// without a tenant, and also returns its mode: resolveInvoice puts that on
+// ctx, or the reads after it would look in the wrong mode.
 type InvoiceResolver interface {
 	GetByPublicToken(ctx context.Context, token string) (domain.Invoice, bool, error)
 	GetWithLineItems(ctx context.Context, tenantID, id string) (domain.Invoice, []domain.InvoiceLineItem, error)
 }
 
-// TopupGrantReader reads the credit a paid top-up granted: the amount and
-// the expiry (nil: never); found is false when it granted none.
+// TopupGrantReader reads the credit a paid top-up gave: the amount, and when
+// it expires (nil: never). found is false when it gave none.
 type TopupGrantReader interface {
 	TopupGrant(ctx context.Context, tenantID, invoiceID string) (amountCents int64, expiresAt *time.Time, found bool, err error)
 }
 
-// CustomerReader resolves the bill-to block for the hosted invoice.
+// CustomerReader reads the customer, for the page's bill-to part.
 type CustomerReader interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 	GetBillingProfile(ctx context.Context, tenantID, customerID string) (domain.CustomerBillingProfile, error)
 }
 
-// SettingsReader reads the tenant's public-facing branding.
+// SettingsReader reads the tenant's settings, for its name, logo and address.
 type SettingsReader interface {
 	Get(ctx context.Context, tenantID string) (domain.TenantSettings, error)
 }
 
-// CreditNoteLister is needed by the PDF render path: the PDF stamps
-// applied credit notes onto the invoice so the customer can reconcile
-// partial credits against the original amount. It returns every issued
-// note on the invoice, with no page limit (invoice.IssuedCreditNoteLister).
+// CreditNoteLister lists every issued credit note of an invoice, without a
+// page limit. The page and the PDF show them, so the customer can see how the
+// amount due came about.
 type CreditNoteLister interface {
 	ListIssued(ctx context.Context, tenantID, invoiceID string) ([]domain.CreditNote, error)
 }
 
-// CheckoutSessionCreator opens the Stripe page the Pay button leads to, and
-// returns its address. *payment.PaymentPage is the real one. It is an
-// interface so that tests need no Stripe client and this package does not
-// import internal/payment.
+// CheckoutSessionCreator makes the Stripe page the Pay button leads to, and
+// returns its address. *payment.PaymentPage implements it.
 type CheckoutSessionCreator interface {
 	CreateInvoicePaymentSession(ctx context.Context, tenantID string, inv domain.Invoice, successURL, cancelURL string) (string, error)
 }
 
-// StripeReadiness reports whether a tenant's Stripe key for a mode can take a
-// card. Implemented by *payment.StripeClients (KeyStateFor). The page offers
-// Pay only when the key is connected: with no key, or a key Stripe refused,
-// the checkout create fails, and the customer used to see a Pay button that
-// answered "failed to create checkout session".
+// StripeReadiness reports whether the tenant's Stripe key for a mode can take
+// a card. The page shows Pay only when it can. *payment.StripeClients
+// implements it.
 type StripeReadiness interface {
 	KeyStateFor(ctx context.Context, tenantID string, livemode bool) (domain.StripeKeyState, error)
 }
 
-// PayUnavailableOnline is pay_unavailable_reason when the invoice is owed
-// but it can't be paid online: the seller has no payment provider connected
-// for its mode, or this server has no HOSTED_INVOICE_BASE_URL for Stripe to
-// send the customer back to.
+// PayUnavailableOnline: the invoice is owed and cannot be paid online. Either
+// the seller has no working Stripe connection for its mode, or this server has
+// no HOSTED_INVOICE_BASE_URL for Stripe to send the customer back to.
 const PayUnavailableOnline = errs.CodeOnlinePaymentUnavailable
 
-// PayUnavailablePaidFromCredit is pay_unavailable_reason for a usage invoice
-// that is owed (domain.Invoice.PaidFromCreditOnly): no card is charged for
-// it, and the customer's next credit purchase pays it.
+// PayUnavailablePaidFromCredit: a usage invoice. No card is charged for it;
+// the customer's next credit purchase pays it.
 const PayUnavailablePaidFromCredit = domain.PaidFromCreditCode
 
-// PayUnavailableTopupTooOld is pay_unavailable_reason for an unpaid top-up
-// past its pay window (domain.Invoice.TopupTooOld): no payment starts on it.
+// PayUnavailableTopupTooOld: an unpaid top-up that is too old to be paid
+// (domain.Invoice.TopupTooOld).
 const PayUnavailableTopupTooOld = domain.TopupTooOldCode
 
 type Handler struct {
@@ -133,13 +108,12 @@ type Handler struct {
 	topupGrants TopupGrantReader
 	stripe      CheckoutSessionCreator
 	stripeReady StripeReadiness
-	// baseURL is the hosted invoice page's origin (HOSTED_INVOICE_BASE_URL),
-	// e.g. https://billing.example.com. Stripe Checkout sends the customer
-	// back there. Empty means there is no page to send them to, so the page
-	// offers no Pay button and checkout is refused.
+	// baseURL is the address of the invoice pages (HOSTED_INVOICE_BASE_URL),
+	// such as https://billing.example.com. Stripe sends the customer back
+	// there. When it is empty, no invoice can be paid online.
 	baseURL string
-	// noBaseWarned makes the "no address" warning print once per process,
-	// not on every page view.
+	// noBaseWarned makes the warning about an empty baseURL print once and not
+	// on every view.
 	noBaseWarned sync.Once
 }
 
@@ -148,19 +122,19 @@ type Deps struct {
 	Customers   CustomerReader
 	Settings    SettingsReader
 	CreditNotes CreditNoteLister
-	// TopupGrants reads the grant a paid top-up funded, whose expiry the
-	// page states. Required. Satisfied by credit.PostgresStore.
+	// TopupGrants reads the credit a paid top-up gave, for its expiry.
+	// Required.
 	TopupGrants TopupGrantReader
 	// Stripe creates the payment page behind Pay. Required.
 	Stripe CheckoutSessionCreator
-	// StripeReady says whether the seller's Stripe key for the invoice's
-	// mode is connected; Pay is offered only then. Required.
+	// StripeReady says whether the seller's Stripe key works; Pay is shown
+	// only then. Required.
 	StripeReady StripeReadiness
 	BaseURL     string
 }
 
-// New builds the handler. It panics on a missing required part, so a wiring
-// mistake stops start-up instead of failing a customer's page.
+// New returns the handler. It panics when a required part is missing, so the
+// server does not start.
 func New(deps Deps) *Handler {
 	if deps.TopupGrants == nil {
 		panic("hostedinvoice.New: TopupGrants is required: a paid top-up's page states its grant's expiry")
@@ -193,38 +167,30 @@ func (h *Handler) Routes() chi.Router {
 
 // ---- Response shapes ----
 
-// HostedInvoicePayload is the safe, presentation-shaped projection the SPA
-// consumes. Deliberately excludes internal IDs (subscription_id, stripe
-// payment-intent id), Stripe metadata, and anything partner-operational.
-// Customers see what they need to understand what they owe and what was
-// delivered — nothing more.
+// HostedInvoicePayload is everything the page receives: what the customer owes
+// and what they got. Anyone with the link can read it, so never add internal
+// IDs, Stripe data or notes for the operator.
 type HostedInvoicePayload struct {
 	Invoice   viewInvoice    `json:"invoice"`
 	LineItems []viewLineItem `json:"line_items"`
 	BillTo    viewBillTo     `json:"bill_to"`
 	Branding  viewBranding   `json:"branding"`
-	// CreditNotes are the invoice's issued credit notes, as the PDF prints
-	// them, so total minus credit notes minus what was paid adds up to the
-	// amount due (M-04). Empty, never absent.
+	// CreditNotes are the invoice's issued credit notes, as on the PDF, so
+	// total − credit notes − paid is the amount due. Empty, never absent.
 	CreditNotes []viewCreditNote `json:"credit_notes"`
-	// PayEnabled: the customer can pay online now. The invoice can take a
-	// payment (payEnabled), it is not a top-up past its pay window, and the
+	// PayEnabled is true when the customer can pay online now: the invoice can
+	// take a payment (payEnabled), is not a top-up that is too old, and the
 	// seller can take a card (onlinePaymentReady).
 	PayEnabled bool `json:"pay_enabled"`
-	// Topup is set for a top-up: the credit it sells, which the page shows
-	// in place of an amount due ("You pay $X. You get $Y of credit"). Absent
-	// for every other invoice.
+	// Topup is the credit a top-up sells. The page shows it in place of an
+	// amount due ("You pay $X. You get $Y of credit"). Absent for every other
+	// invoice.
 	Topup *viewTopup `json:"topup,omitempty"`
-	// PayUnavailableReason says why an owed invoice has no Pay button:
-	// "online_payment_unavailable" when it can't be paid online (no payment
-	// provider connected, or no hosted invoice address on this server),
-	// "paid_from_credit" for a usage invoice, or "topup_too_old" for a top-up
-	// past its pay window. Empty when Pay is enabled, or when nothing is owed.
+	// PayUnavailableReason says why an invoice that is owed has no Pay button.
+	// It is one of the PayUnavailable constants, or empty.
 	PayUnavailableReason string `json:"pay_unavailable_reason,omitempty"`
-	// Livemode marks whether this invoice is real money. The SPA shows a
-	// "Test mode" banner when false — an unmarked test invoice is
-	// indistinguishable from a real one to the customer it's sent to
-	// (Stripe Checkout self-discloses test mode the same way).
+	// Livemode is false for a test invoice. The page then says "Test mode", or
+	// the customer could take it for a real one.
 	Livemode bool `json:"livemode"`
 }
 
@@ -248,29 +214,28 @@ type viewInvoice struct {
 	DueAt               *time.Time `json:"due_at,omitempty"`
 	PaidAt              *time.Time `json:"paid_at,omitempty"`
 	VoidedAt            *time.Time `json:"voided_at,omitempty"`
-	// BillingTimezone lets the PUBLIC hosted page render the civil-day dates
-	// above (Issued/Due/Paid/Voided) in the invoice's billing timezone (ADR-077).
-	// The page is unauthenticated, so the SPA never learns the tenant timezone
-	// on its own — without this it would fall back to the *viewer's* browser zone
-	// and could print a due date a day off from (and contradicting) the PDF.
+	// BillingTimezone is the time zone to show the dates above in (ADR-077).
+	// Without it the page would use the browser's zone, and a due date could
+	// be a day off from the PDF's.
 	BillingTimezone string `json:"billing_timezone,omitempty"`
 	Memo            string `json:"memo,omitempty"`
 	Footer          string `json:"footer,omitempty"`
 }
 
-// viewCreditNote is an issued credit note as the customer sees it. One
-// issued before payment lowered what is owed (BeforePayment). One issued
-// after payment shows what came back and how, and is listed only once at
-// least one part has settled: a credit to the balance and an amount settled
-// outside Hardcount settle at once, a card refund when Stripe confirms it
-// (the PDF's rule, invoice.RenderPDF).
+// viewCreditNote is a credit note as the customer sees it. One issued before
+// the payment lowered what is owed (BeforePayment). One issued after shows
+// what came back and how.
+//
+// The second kind is listed once a part of it has arrived, as on the PDF.
+// Credit, and an amount settled outside Hardcount, arrive at once. A card
+// refund does when Stripe confirms it.
 type viewCreditNote struct {
 	Number        string `json:"number"`
 	AmountCents   int64  `json:"amount_cents"`
 	BeforePayment bool   `json:"before_payment"`
-	// After payment: the card refund once it succeeded, the credit added to
-	// the customer's balance, and an amount settled another way, or returned
-	// by the customer's bank in a dispute (domain.CreditNote.ReturnedByBank).
+	// After the payment: the card refund once it succeeded, the credit given,
+	// and the amount that came back another way or through the customer's bank
+	// in a dispute (domain.CreditNote.ReturnedByBank).
 	RefundedCents       int64 `json:"refunded_cents,omitempty"`
 	CreditedCents       int64 `json:"credited_cents,omitempty"`
 	SettledOutsideCents int64 `json:"settled_outside_cents,omitempty"`
@@ -305,14 +270,14 @@ func toViewCreditNotes(notes []domain.CreditNote) []viewCreditNote {
 // viewTopup is the credit a top-up sells, as the customer sees it.
 type viewTopup struct {
 	CreditCents int64 `json:"credit_cents"`
-	// CreditValidDays is how long the credit stays usable after the payment;
-	// null: it never expires. Validity is the sentence that says so: on a
-	// paid top-up, its grant's expiry.
+	// CreditValidDays is how many days the credit can be used after the
+	// payment, or null when it never expires. Validity says it in a sentence;
+	// on a paid top-up it gives the date the credit really expires.
 	CreditValidDays *int   `json:"credit_valid_days"`
 	Validity        string `json:"validity"`
 }
 
-// paidGrant is the grant a paid top-up funded, read from the credit ledger.
+// paidGrant is the credit a paid top-up gave.
 type paidGrant struct {
 	expiresAt *time.Time
 }
@@ -332,8 +297,9 @@ func toViewTopup(inv domain.Invoice, items []domain.InvoiceLineItem, grant *paid
 	return v
 }
 
-// paidTopupGrant reads the grant of a paid top-up, whose credit lasts as long
-// as the grant does: its line is only the offer. nil for any other invoice.
+// paidTopupGrant reads the credit a paid top-up gave, because that says when
+// the credit expires; the invoice's line only says what was offered. It
+// returns nil for any other invoice.
 func (h *Handler) paidTopupGrant(ctx context.Context, inv domain.Invoice) (*paidGrant, error) {
 	if !inv.IsPaidTopup() {
 		return nil, nil
@@ -347,16 +313,14 @@ func (h *Handler) paidTopupGrant(ctx context.Context, inv domain.Invoice) (*paid
 
 type viewLineItem struct {
 	Description string `json:"description"`
-	// Quantity is the line's exact quantity as a decimal string
-	// (InvoiceLineItem.ExactQuantity): 1.5 GPU-hours is "1.5", never the
-	// truncated 1 against the full amount.
+	// Quantity is the exact quantity as a decimal string: 1.5 GPU-hours is
+	// "1.5", not 1.
 	Quantity string `json:"quantity"`
-	// UnitAmountDecimal is the full-precision per-unit price (decimal cents),
-	// so the public page renders sub-cent rates (e.g. $0.003) instead of a
-	// whole-cent price collapsing them to "$0.00" (ADR-054).
+	// UnitAmountDecimal is the exact price per unit in cents, so a price such
+	// as $0.003 does not show as $0.00 (ADR-054).
 	UnitAmountDecimal string `json:"unit_amount_decimal"`
-	// MeterUnit lets the public page render token rates per-1M
-	// ("$3.00 / 1M tokens"), matching the operator dashboard and the PDF.
+	// MeterUnit is the meter's unit, so the page shows token prices per
+	// million ("$3.00 / 1M tokens"), as the dashboard and the PDF do.
 	MeterUnit        string `json:"meter_unit,omitempty"`
 	AmountCents      int64  `json:"amount_cents"`
 	TaxAmountCents   int64  `json:"tax_amount_cents,omitempty"`
@@ -392,9 +356,8 @@ type viewBranding struct {
 
 // ---- Handlers ----
 
-// resolveInvoice is the shared head of every handler: token → invoice,
-// with the draft-never-leaks guard. Returns (invoice, false) and has
-// already written the response on error; callers just return.
+// resolveInvoice finds the invoice of the token in the URL, for every handler
+// here. On false it has already answered the request, and the caller returns.
 func (h *Handler) resolveInvoice(w http.ResponseWriter, r *http.Request) (domain.Invoice, bool) {
 	token := chi.URLParam(r, "token")
 	if token == "" {
@@ -411,22 +374,15 @@ func (h *Handler) resolveInvoice(w http.ResponseWriter, r *http.Request) (domain
 		respond.InternalError(w, r)
 		return domain.Invoice{}, false
 	}
-	// Drafts must never be reachable via a public URL, except an unpaid
-	// top-up, whose page is where it is paid. Only finalize and a top-up's
-	// create mint a token, but belt-and-suspenders: any other draft gets a
-	// 404 rather than leak draft state to the public.
+	// Never show a draft, except an unpaid top-up, whose page is where it is
+	// paid.
 	if inv.Status == domain.InvoiceDraft && !inv.UnpaidTopup() {
 		respond.NotFound(w, r, "invoice")
 		return domain.Invoice{}, false
 	}
-	// Pin the request context to the invoice's livemode so every
-	// subsequent TxTenant read (line items, customer, settings, credit
-	// notes) opens with the correct mode and RLS picks up the right
-	// rows. Without this the public route defaulted to live and a
-	// test-mode invoice's line items query 404'd at the data layer —
-	// 500 to the customer who clicked the email CTA. GetByPublicToken
-	// itself is mode-agnostic (TxBypass per the package doc); the pin
-	// has to happen here, after we know the row's livemode.
+	// Put the invoice's mode on the request, because this public route has
+	// none. Row-level security needs it: without it, the reads below would not
+	// find a test invoice's lines.
 	*r = *r.WithContext(postgres.WithLivemode(r.Context(), livemode))
 	return inv, true
 }
@@ -437,8 +393,8 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Line items: needed by the SPA to render the itemization. Pull with
-	// the invoice's own tenantID (not from request ctx, which has none).
+	// Read the lines for the invoice's own tenant, because the request has
+	// none.
 	_, items, err := h.invoices.GetWithLineItems(r.Context(), inv.TenantID, inv.ID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "hostedinvoice: list line items",
@@ -447,13 +403,12 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Bill-to and company blocks come from the same resolver as the PDF
-	// (invoice.BuildPDFContext): an issued invoice shows the details it was
-	// issued with (ADR-109), and one issued before migration 0177 falls back
-	// to live rows. Only the projection below leaves the server, so no
-	// tenant_id leaks.
-	// No credit-note lister: the page reads its notes below, and only a
-	// failed read of them is an error.
+	// Take the customer's and the seller's details from where the PDF takes
+	// them: the ones the invoice was issued with, or today's on an invoice
+	// from before those were saved (ADR-109).
+	//
+	// Pass no credit-note reader. The notes are read below, where a failed
+	// read is an error.
 	bt, ci, _, _ := invoice.BuildPDFContext(r.Context(), h.customers, h.settings, nil, inv.TenantID, inv)
 	billTo := viewBillTo{
 		Name:         bt.Name,
@@ -465,9 +420,9 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		PostalCode:   bt.PostalCode,
 		Country:      bt.Country,
 	}
-	// A top-up the customer started is reached from their cost link, which
-	// shows no name, email or address (ADR-032), so until it is paid its page
-	// shows none either.
+	// A top-up the customer started is reached from their cost page, which
+	// shows no name, email or address (ADR-032). So its page shows none either
+	// until it is paid.
 	if inv.CustomerStarted && inv.Status != domain.InvoicePaid {
 		billTo = viewBillTo{}
 	}
@@ -483,7 +438,8 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		CompanyCountry:      ci.Country,
 		BrandColor:          ci.BrandColor,
 	}
-	// Logo and support link are branding, not issued content: always live.
+	// The logo and the support link are today's: they are not part of what was
+	// issued.
 	if h.settings != nil {
 		if ts, err := h.settings.Get(r.Context(), inv.TenantID); err == nil {
 			branding.LogoURL = ts.LogoURL
@@ -491,8 +447,8 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// A page without its credit notes reads as if the invoice had none, so a
-	// failed read is an error, not an empty list.
+	// Fail when the notes cannot be read. An empty list would say that the
+	// invoice has none.
 	notes, err := h.creditNotes.ListIssued(r.Context(), inv.TenantID, inv.ID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "hostedinvoice: list credit notes",
@@ -501,8 +457,8 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A top-up past its pay window is still unpaid, but no payment starts on
-	// it: the page says so in place of Pay.
+	// A top-up that is too old is still unpaid, but can no longer be paid. The
+	// page says so in place of Pay.
 	payable := payEnabled(inv)
 	expired := payable && inv.TopupTooOld(clock.Now(r.Context()))
 	owed := payable && !expired
@@ -542,11 +498,9 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// createCheckoutSession is the Pay button target. Creates a Stripe Checkout
-// Session in payment mode for the invoice's outstanding amount. Tax is
-// already computed on the invoice (Hardcount owns the tax decision, not
-// Stripe), so the session uses a pre-totaled price_data line item and
-// does not enable Stripe's automatic_tax.
+// createCheckoutSession makes the Stripe page for what is left to pay on the
+// invoice. The Pay button calls it. The amount already includes tax, so Stripe
+// must not add its own (automatic_tax stays off).
 func (h *Handler) createCheckoutSession(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
@@ -556,15 +510,13 @@ func (h *Handler) createCheckoutSession(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !payEnabled(inv) {
-		// Clear error rather than 200-with-no-url: the SPA surfaces this
-		// as the paid/voided banner, but a rogue direct POST deserves an
-		// honest state code so integrators know the operation was rejected.
+		// Answer 409. The page shows no Pay button here, but the request can
+		// be sent without the page.
 		respond.Error(w, r, http.StatusConflict, "not_payable",
 			"invoice is not in a payable state")
 		return
 	}
-	// Refuse Pay on a top-up past its pay window: a page opened before the
-	// window closed can still send it.
+	// Refuse a top-up that became too old after the page was opened.
 	if inv.TopupTooOld(clock.Now(r.Context())) {
 		respond.Error(w, r, http.StatusConflict, domain.TopupTooOldCode, "this offer has expired, so it can't be paid")
 		return
@@ -576,9 +528,8 @@ func (h *Handler) createCheckoutSession(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !online {
-		// The tenant has no Stripe keys for this mode. The page hides Pay in
-		// this state; a direct POST gets the same answer as a 409 the page
-		// can explain, not a 502 "failed to create checkout session".
+		// The seller has no working Stripe key for this mode. Answer 409 with
+		// a reason the page can show, not a 502.
 		respond.Error(w, r, http.StatusConflict, PayUnavailableOnline,
 			"online payment is not set up for this invoice")
 		return
@@ -589,21 +540,18 @@ func (h *Handler) createCheckoutSession(w http.ResponseWriter, r *http.Request) 
 		respond.FromError(w, r, err, "invoice")
 		return
 	}
-	// The hosted-invoice token IS a customer credential — stamp the
-	// customer actor so the checkout-claim audit row (ADR-090, emitted in
-	// the claim tx downstream) attributes to the customer, not "System".
+	// The token identifies the customer, so name them as the actor of the
+	// audit row this writes (ADR-090).
 	ctx := auth.WithCustomerActor(r.Context(), inv.CustomerID)
 	sessionURL, err := h.stripe.CreateInvoicePaymentSession(ctx, inv.TenantID, inv, successURL, cancelURL)
 	if err != nil {
-		// Typed claim-protocol outcomes get honest 409s (ADR-068), not a
-		// misleading stripe_error 502: the invoice settled/voided under us,
-		// or a charge is mid-flight (the auto-charge sweep or Collect racing
-		// the Pay click, or a page the customer has just paid) —
-		// retrying won't help, and paying again is exactly the double
-		// charge this protocol prevents.
+		// Answer 409 when the payment cannot start because the invoice was
+		// paid or voided meanwhile, or because another charge has not finished
+		// (ADR-068). A 502 would invite another try, and that could charge the
+		// customer twice.
 		if errs.Code(err) == errs.CodeStripeNotConnected {
-			// Disconnected between the readiness check above and here: the
-			// same answer as the check, not the operator's sentence.
+			// The seller disconnected Stripe after the check above. Answer as
+			// that check does; this error's own sentence is for the operator.
 			respond.Error(w, r, http.StatusConflict, PayUnavailableOnline,
 				"online payment is not set up for this invoice")
 			return
@@ -622,8 +570,8 @@ func (h *Handler) createCheckoutSession(w http.ResponseWriter, r *http.Request) 
 	respond.JSON(w, http.StatusOK, CheckoutResponse{URL: sessionURL})
 }
 
-// CheckoutResponse is POST /v1/public/invoices/{token}/checkout: the Stripe
-// Checkout page to send the customer to.
+// CheckoutResponse is the answer of POST /v1/public/invoices/{token}/checkout:
+// the Stripe page to send the customer to.
 type CheckoutResponse struct {
 	URL string `json:"url"`
 }
@@ -646,10 +594,8 @@ func (h *Handler) downloadPDF(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// One shared context builder across emailed/downloaded/hosted PDFs
-	// (invoice.BuildPDFContext). BillingPeriodDisplay is already set:
-	// Service.GetByPublicToken runs the same read decorator as every other
-	// invoice read.
+	// Build the PDF's data as for the emailed and the downloaded PDF.
+	// BillingPeriodDisplay is set already, by Service.GetByPublicToken.
 	bt, ci, cnInfos, err := invoice.BuildPDFContext(r.Context(), h.customers, h.settings, h.creditNotes, inv.TenantID, inv)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "hostedinvoice: pdf context",
@@ -673,15 +619,13 @@ func (h *Handler) downloadPDF(w http.ResponseWriter, r *http.Request) {
 
 // ---- Helpers ----
 
-// checkoutReturnURLs builds the success and cancel redirects for Stripe
-// Checkout. Both point back to the hosted invoice page so the customer
-// lands on the same URL they came from. Success carries ?paid=1 as a UI
-// hint — the authoritative payment state comes from the Stripe webhook,
-// but the flag lets the SPA render the thank-you view immediately instead
-// of waiting a beat for the status to refresh.
-// The caller has already checked onlinePaymentReady, which refuses an empty
-// baseURL. The error is a baseURL that does not parse, which start-up
-// refuses for HOSTED_INVOICE_BASE_URL.
+// checkoutReturnURLs returns where Stripe sends the customer after they pay or
+// go back: this invoice's page. ?paid=1 lets the page say thank you before the
+// webhook has marked the invoice paid. It is only a hint, never proof of a
+// payment.
+//
+// It fails when baseURL is not a valid address, which the server checks at its
+// start. Call it only after onlinePaymentReady, which refuses an empty one.
 func (h *Handler) checkoutReturnURLs(token string) (successURL, cancelURL string, err error) {
 	if successURL, err = weblink.Build(h.baseURL, url.Values{"paid": {"1"}}, "invoice", token); err != nil {
 		return "", "", err
@@ -690,30 +634,22 @@ func (h *Handler) checkoutReturnURLs(token string) (successURL, cancelURL string
 	return successURL, cancelURL, err
 }
 
-// payEnabled encodes the "can the customer click Pay" rule in one place.
-// An invoice open for payment (domain.Invoice.OpenForPayment) with a positive
-// amount_due is payable. Paid invoices aren't (already settled). Voided invoices aren't
-// (no longer owed).
-// amount_due=0 isn't payable either — that's a credit-fully-covered
-// invoice, not a Pay action. Nor is a usage invoice: no card is charged for
-// it (PaidFromCreditOnly).
+// payEnabled reports whether the invoice can take a payment now: it is open
+// for payment, something is due, and no charge is in progress. A usage invoice
+// never can, because only credit pays it (PaidFromCreditOnly).
 func payEnabled(inv domain.Invoice) bool {
-	// PaymentInFlight is load-bearing here, not decorative. An invoice whose
-	// payment is 'unknown' may have a live PaymentIntent, so the
-	// claim inside the checkout store refuses it — and without this term the page
-	// happily rendered a Pay button that answered 409 when the customer pressed
-	// it. A button that cannot do what it says is the UI-lies class, and on the
-	// one page a paying customer sees.
+	// Keep PaymentInFlight. While a payment's result is unknown, the checkout
+	// refuses to start another, so a Pay button would only answer 409.
 	return inv.OpenForPayment() &&
 		inv.AmountDueCents > 0 &&
 		!inv.PaymentInFlight() &&
 		!inv.PaidFromCreditOnly()
 }
 
-// onlinePaymentReady reports whether the seller can take this invoice's
-// payment online. That needs a hosted invoice address for Stripe to send the
-// customer back to, and Stripe keys for the invoice's mode (pinned on ctx by
-// resolveInvoice).
+// onlinePaymentReady reports whether the seller can take a card for this
+// invoice: this server has an address for Stripe to send the customer back to,
+// and the seller's Stripe key for the invoice's mode works. ctx must carry
+// that mode (resolveInvoice).
 func (h *Handler) onlinePaymentReady(ctx context.Context, inv domain.Invoice) (bool, error) {
 	if h.baseURL == "" {
 		h.noBaseWarned.Do(func() {
@@ -730,10 +666,8 @@ func (h *Handler) onlinePaymentReady(ctx context.Context, inv domain.Invoice) (b
 	return state == domain.StripeKeyConnected, err
 }
 
-// payUnavailableReason is set only when money is owed but can't be paid
-// online, so the page says why instead of nothing: a usage invoice is paid
-// from credit (fromCredit), a top-up is past its pay window (expired),
-// or onlinePaymentReady is false.
+// payUnavailableReason returns why an invoice that is owed cannot be paid
+// online, or "" when it can or nothing is owed.
 func payUnavailableReason(owed, online, fromCredit, expired bool) string {
 	switch {
 	case fromCredit:

@@ -17,47 +17,40 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// stripeCustomerEnsurer finds or creates the Stripe customer for a Hardcount
-// customer, and saves the mapping. *paymentmethods.StripeAdapter satisfies
-// it. It is an interface because paymentmethods imports this package.
+// stripeCustomerEnsurer finds or creates the Stripe customer of a Hardcount
+// customer, and saves the ID. *paymentmethods.StripeAdapter implements it. It
+// is an interface because paymentmethods imports this package.
 type stripeCustomerEnsurer interface {
 	EnsureStripeCustomer(ctx context.Context, tenantID, customerID string) (string, error)
 }
 
-// PaymentPage opens the Stripe page a customer pays an invoice on: a Checkout
-// Session in payment mode, with one line item that holds the whole total.
-// Hardcount computes the tax, so Stripe's automatic_tax is off on purpose:
-// the amount already includes the invoice's tax.
+// PaymentPage makes the Stripe page on which a customer pays an invoice: a
+// Checkout Session with one line for the whole total. The total includes the
+// tax Hardcount worked out, so Stripe must not add its own (automatic_tax is
+// off).
 //
-// It implements hostedinvoice.CheckoutSessionCreator. The caller is a public,
-// unauthenticated request, whose mode hostedinvoice.resolveInvoice set on the
-// ctx from the invoice's own row.
+// Its callers are public requests. ctx must carry the invoice's mode, which
+// hostedinvoice.resolveInvoice puts there.
 //
-// The metadata carries the invoice's id, by which the payment-intent webhook
-// finds the invoice and settles it (Stripe.SettleSucceeded), and
-// hardcount_purpose=hosted_invoice_pay, by which a decline on this page leaves
-// the invoice as it was.
+// The session's metadata has the invoice's ID, by which the webhook finds the
+// invoice, and hardcount_purpose=hosted_invoice_pay, by which a declined card
+// on this page leaves the invoice as it was.
 //
-// `ensurer` finds or creates the Stripe customer, so the Checkout session
-// can attach the saved card to it. Without `customer` and
-// `setup_future_usage=off_session`, Stripe takes the card but never links it
-// to the Hardcount customer's Stripe customer record, so it could not be
-// charged later.
+// It implements hostedinvoice.CheckoutSessionCreator.
 type PaymentPage struct {
 	clients *StripeClients
 	ensurer stripeCustomerEnsurer
-	// sessions is the checkout-claim ledger (ADR-068). The claim is written
-	// first, and the Stripe idempotency key comes from the claim, so one
-	// invoice can never hold two live sessions that take payment.
+	// sessions keeps the claims (ADR-068). The claim is saved first and its ID
+	// is Stripe's idempotency key, so an invoice never has two pages that can
+	// take a payment.
 	sessions *CheckoutSessionStore
-	// auditLogger emits inside the transaction (ADR-090), so the hosted-checkout
-	// claim, the flow's one lasting change, carries its evidence atomically.
-	// It is set at construction: a public money path reached with a
-	// customer's token must never run unaudited without a word.
+	// auditLogger records each new page, in the transaction that saves its
+	// claim (ADR-090). It is a constructor argument, so a server cannot start
+	// without it.
 	auditLogger *audit.Logger
 }
 
-// NewPaymentPage returns the creator of invoice payment pages.
+// NewPaymentPage returns a PaymentPage.
 func NewPaymentPage(clients *StripeClients, ensurer stripeCustomerEnsurer, sessions *CheckoutSessionStore, auditLogger *audit.Logger) *PaymentPage {
 	return &PaymentPage{clients: clients, ensurer: ensurer, sessions: sessions, auditLogger: auditLogger}
 }
@@ -69,11 +62,8 @@ func NewPaymentPage(clients *StripeClients, ensurer stripeCustomerEnsurer, sessi
 func (a *PaymentPage) CreateInvoicePaymentSession(
 	ctx context.Context, tenantID string, inv domain.Invoice, successURL, cancelURL string,
 ) (string, error) {
-	// Livemode comes from ctx, where resolveInvoice pinned it from the
-	// public_token lookup. Do not read it with a raw db.Pool query on
-	// `invoices`: that table has RLS, and without app.tenant_id or
-	// app.bypass_rls on the session the policy returns no rows ("resolve
-	// livemode: sql: no rows in result set").
+	// Take the mode from ctx. A plain query on invoices would find no row:
+	// row-level security hides them all without a tenant.
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return "", err
@@ -90,70 +80,60 @@ func (a *PaymentPage) CreateInvoicePaymentSession(
 		return "", fmt.Errorf("ensure stripe customer: %w", err)
 	}
 
-	// ---- Claim protocol (ADR-068) ----
-	// Reuse an open claim while its session is live, and supersede it once it
-	// has expired. When two POSTs race, the loser gets the winner's session
-	// through the claim's idempotency key. To re-drive a claim is to send its
-	// Stripe create again with that key.
+	// Use the invoice's open claim while its page is live, and replace it once
+	// it is too old. Of two requests at once, both get the same page, because
+	// both send Stripe the claim's ID as the idempotency key. So a create can
+	// always be sent again (ADR-068).
 	claim, err := a.sessions.GetOpenForInvoice(ctx, tenantID, inv.ID)
 	switch {
 	case err == nil:
 		expired := claim.ExpiresAt != nil && time.Now().After(claim.ExpiresAt.Add(-time.Minute))
 		if claim.URL == "" && time.Since(claim.CreatedAt) > checkoutPendingRedriveLimit {
-			// A pending claim too old to re-drive: supersede and claim fresh.
+			// The claim never got a session and is too old to try again:
+			// replace it.
 			expired = true
 		}
 		if !expired && claim.URL != "" {
-			// Plain reuse: both devices get the same session. Nothing
-			// changes, because the claim already exists and only its
-			// winner emitted a row. Tell the audit observer so. Otherwise
-			// a customer who clicks "Pay" twice is reported as an
-			// uncovered change forever. A detector that raises false
-			// alarms on a normal retry is one nobody keeps (ADR-090).
+			// The page is still live: give it out again. Nothing changes, so
+			// tell the audit check not to expect a row, or every second press
+			// of Pay is reported.
 			audit.MarkSkip(ctx)
 			return claim.URL, nil
 		}
 		if !expired && claim.URL == "" {
-			// A pending claim: a crash between insert and create, or a
-			// racing winner still creating. Re-drive the create with the
-			// claim's own idempotency key, and Stripe returns the same
-			// session either way. There is no new claim row, so there is
-			// no emission: declare the skip, as above.
+			// The claim has no session yet. Either a crash came first, or
+			// another request is creating it now. Send the create again:
+			// Stripe returns the same session in both cases. The claim is not
+			// new, so there is no audit row.
 			audit.MarkSkip(ctx)
 			return a.mintForClaim(ctx, sc, claim, stripeCustomerID, inv, successURL, cancelURL)
 		}
 		if expired && claim.StripeSessionID != "" {
-			// The claim is at the end of its life, and its session may
-			// still be live: the customer may be paying it right now. Ask
-			// Stripe for the session's real state before creating a second
-			// way to pay. Expiring a completed session fails, and creating a
-			// new one anyway would charge twice.
+			// The claim is too old, but its page may be live, and the customer
+			// may be paying on it now. Close it at Stripe before making
+			// another. A page that was paid cannot be closed, and a second one
+			// could charge the customer twice.
 			if perr := ExpireStripeSession(ctx, sc, claim.StripeSessionID); perr != nil {
 				if errors.Is(perr, ErrSessionCompleted) {
-					// The customer already paid, and the webhook settles
-					// it. Never create a new session here.
+					// The customer has paid, and the webhook records it.
 					return "", ErrChargeInFlight
 				}
-				// Neither expired nor confirmed closed: the old page may
-				// still take payment, so a second page could take two
-				// payments. Fail, and the customer retries. The old page
-				// also expires on its own within the hour.
+				// The old page may still take a payment, so make no second
+				// one. The customer can try again, and the old page expires
+				// within the hour.
 				return "", fmt.Errorf("expire the previous payment page: %w", perr)
 			}
 		}
-		// Supersede the stale claim. Every caller then claims fresh below,
-		// whether its flip won or not: the one-open-claim index lets one
-		// insert win, and ClaimOpenAudited hands the others that claim.
+		// Replace the old claim. It does not matter which of two requests does
+		// this: below, one creates the new claim and the other gets it.
 		if _, sErr := a.sessions.Supersede(ctx, tenantID, claim.ID); sErr != nil {
 			return "", fmt.Errorf("supersede stale claim: %w", sErr)
 		}
 	case errors.Is(err, errs.ErrNotFound):
-		// No open claim. Claim fresh below, after closing any superseded
-		// session still live at Stripe. The supersede above can leave one:
-		// it supersedes a pending claim without calling Stripe, and a create
-		// still in flight can then record its session on that row
-		// (mintForClaim). A new page beside it would leave the customer two
-		// live pages.
+		// There is no open claim. Before making one, close any replaced
+		// session that is still live. The step above can leave one: it
+		// replaces a claim with no session without asking Stripe, and a create
+		// still on its way can then save a session on it (mintForClaim).
 		if cerr := a.expireSupersededSessions(ctx, sc, tenantID, inv.ID); cerr != nil {
 			return "", cerr
 		}
@@ -177,21 +157,21 @@ func (a *PaymentPage) CreateInvoicePaymentSession(
 	}
 	freshClaim, _, err := a.sessions.ClaimOpenAudited(ctx, tenantID, inv.ID, inv.Currency, livemode, emit)
 	if err != nil {
-		// ErrInvoiceNotPayable and ErrChargeInFlight return typed, and the
-		// handler maps them to accurate 409s.
+		// The handler answers ErrInvoiceNotPayable and ErrChargeInFlight with
+		// a 409.
 		return "", err
 	}
 	if freshClaim.URL != "" {
-		// Loser protocol fast path: the winner already filled the session.
+		// Another request made the claim and its session already.
 		return freshClaim.URL, nil
 	}
 	return a.mintForClaim(ctx, sc, freshClaim, stripeCustomerID, inv, successURL, cancelURL)
 }
 
-// hostedInvoiceCheckoutParams builds the Stripe Checkout session request for
-// one hosted-invoice claim. It is a pure function of its inputs: every
-// re-drive replays the claim id as the idempotency key, and Stripe rejects a
-// replayed key whose params changed.
+// hostedInvoiceCheckoutParams returns the Stripe request for a claim's page.
+// The same claim must always give the same request: Stripe refuses a repeated
+// idempotency key with other values. So read no clock here and nothing that
+// can change.
 func hostedInvoiceCheckoutParams(
 	claim CheckoutClaim, stripeCustomerID string, inv domain.Invoice, successURL, cancelURL string,
 ) *stripe.CheckoutSessionCreateParams {
@@ -210,27 +190,19 @@ func hostedInvoiceCheckoutParams(
 				" plus " + domain.FormatMoneyMinor(inv.TaxAmountCents, inv.Currency) + " " + taxName
 		}
 	}
-	// Put the metadata on both the session and the PaymentIntent. Session
-	// metadata lives only on the checkout_session object, and Stripe does
-	// not copy it to the PaymentIntent. The webhook path routes
-	// payment_intent.succeeded to its invoice by reading
-	// hardcount_invoice_id from the PaymentIntent's metadata
-	// (handler.go). So PaymentIntentData.Metadata is the
-	// copy that matters. The session copy lets an operator see it when
-	// looking at a checkout session in the Stripe dashboard.
+	// Put the metadata on the PaymentIntent, because Stripe does not copy it
+	// from the session, and the webhook finds the invoice by it. It is on the
+	// session too, for an operator who looks at it in Stripe.
 	meta := map[string]string{
 		"hardcount_invoice_id":  inv.ID,
 		"hardcount_tenant_id":   claim.TenantID,
 		"hardcount_customer_id": inv.CustomerID,
 		"hardcount_purpose":     PurposeHostedInvoicePay,
 	}
-	// `customer` with `setup_future_usage=off_session` is Stripe's standard
-	// pattern for "charge now, and save the card to charge future invoices
-	// automatically" (https://docs.stripe.com/payments/save-during-payment).
-	// Without `customer`, Stripe makes a guest checkout, and the
-	// PaymentMethod is never attached to anything. Without
-	// `setup_future_usage`, the one-time PaymentIntent uses up the card and
-	// detaches it. The next automatic charge needs both.
+	// Both of these are needed to save the card for later charges
+	// (https://docs.stripe.com/payments/save-during-payment). Without the
+	// customer, the card belongs to no one. Without setup_future_usage, it can
+	// be used only once.
 	return &stripe.CheckoutSessionCreateParams{
 		Customer: stripe.String(stripeCustomerID),
 		Mode:     stripe.String(string(stripe.CheckoutSessionModePayment)),
@@ -257,80 +229,69 @@ func hostedInvoiceCheckoutParams(
 			Description:      stripe.String(productName),
 			SetupFutureUsage: stripe.String("off_session"),
 		},
-		// Expire the session at Stripe after 1h (Stripe allows 30m at
-		// least, and defaults to 24h). With only the database TTL, a session
-		// could take payment for about 23h with no one seeing it (ADR-068).
-		// The expiry counts from the claim's creation, not from this call.
-		// Every re-drive reuses the claim id as the idempotency key, and
-		// Stripe rejects a replayed key whose params changed. So an expiry
-		// counted from the call would break every retry.
+		// Let the page expire after an hour. Stripe's default is a day, and it
+		// could take a payment all that time (ADR-068).
+		//
+		// Count the hour from the claim's creation, not from now. Sent again,
+		// the request must be the same.
 		ExpiresAt: stripe.Int64(checkoutSessionExpiry(claim).Unix()),
-		// Charge in the invoice's own currency. Unset, Stripe applies the
-		// account's Adaptive Pricing setting, and may preselect the buyer's
-		// local currency with a 2-4% conversion fee. The bank statement
-		// then no longer matches the invoice and receipt (for example,
-		// USD 10.29 charged as INR 1,010.68).
+		// Charge in the invoice's currency. By default Stripe may offer the
+		// buyer's own currency, for a fee, and their bank statement then does
+		// not match the invoice.
 		AdaptivePricing: &stripe.CheckoutSessionCreateAdaptivePricingParams{
 			Enabled: stripe.Bool(false),
 		},
 		Metadata: meta,
 		Params: stripe.Params{
-			// The claim id, so every re-drive for this claim gets the
-			// same Stripe session.
+			// The claim's ID, so the same claim always gets the same session.
 			IdempotencyKey: stripe.String(claim.ID),
 		},
 	}
 }
 
-// mintForClaim creates the Stripe Checkout session for one claim, or
-// re-drives it idempotently, and fills the claim row. The idempotency key is
-// the claim id. So a crash before the fill, a concurrent loser and a retry
-// all get the same session from Stripe, and one invoice can never have two
-// live sessions that take payment.
+// mintForClaim creates the Stripe session for a claim and saves it on the
+// claim. It can be called again for the same claim, after a crash or by
+// another request, and gets the same session, because the claim's ID is the
+// idempotency key.
 func (a *PaymentPage) mintForClaim(
 	ctx context.Context, sc *stripe.Client, claim CheckoutClaim,
 	stripeCustomerID string, inv domain.Invoice, successURL, cancelURL string,
 ) (string, error) {
 	sess, err := sc.V1CheckoutSessions.Create(ctx, hostedInvoiceCheckoutParams(claim, stripeCustomerID, inv, successURL, cancelURL))
 	if err != nil {
-		// A definite refusal made no session, so nothing can be paid on
-		// this claim: release it. Left open, an unfilled claim reads as a
-		// link about to reach the customer. It then holds every charge on
-		// the invoice for domain.UnfilledClaimBlock
-		// (domain.HostedCheckoutLiveSQL). An unclear answer keeps the claim,
-		// because its re-drive replays the same idempotency key.
+		// Stripe refused, so there is no session: close the claim. Left open
+		// it would stop every charge on the invoice for
+		// domain.UnfilledClaimBlock, as if the customer were about to pay.
+		// After an unclear answer keep it, because sending the create again
+		// settles what happened.
 		if IsDefiniteRefusal(err) {
 			if rerr := a.sessions.ReleaseRefused(ctx, claim.TenantID, claim.ID); rerr != nil {
 				slog.WarnContext(ctx, "checkout: releasing a claim Stripe refused failed; it stops holding charges at holds_until",
 					"claim_id", claim.ID, "invoice_id", claim.InvoiceID, "holds_until", claim.CreatedAt.Add(domain.UnfilledClaimBlock), "error", rerr)
 			}
 		}
-		// Below Stripe's minimum charge: the page says so (409
-		// amount_below_minimum). Nothing is recorded, as no charge was made.
+		// The amount is below Stripe's minimum. The page says so (409
+		// amount_below_minimum).
 		if bm := belowMinimumOf(err); bm != nil {
 			return "", bm
 		}
 		return "", fmt.Errorf("checkout session: %w", err)
 	}
-	// Save Stripe's actual expiry, which Stripe may clamp, with a
-	// compare-and-set. Losing the compare-and-set to a concurrent re-drive is
-	// fine: same session, same values.
+	// Save the expiry Stripe gives, which can differ. If another request saved
+	// the session first, it is the same one.
 	expiresAt := time.Unix(sess.ExpiresAt, 0).UTC()
 	status, fErr := a.sessions.FillSession(ctx, claim.TenantID, claim.ID, sess.ID, sess.URL, expiresAt)
 	if fErr != nil {
-		// Never hand out a session Hardcount has not recorded. The
-		// reconciler and the expire sweeps find sessions by their recorded
-		// id, so an unrecorded one could be paid with nothing ever looking
-		// at it. The customer retries, and the re-drive replays the same
-		// session and fills the row.
+		// Never give out a session that is not saved. The sweeps find sessions
+		// by their saved ID, so a payment on this one could go unnoticed. The
+		// customer tries again and gets the same session.
 		return "", fmt.Errorf("record checkout session: %w", fErr)
 	}
 	if status != "open" {
-		// The claim was closed while this create was in flight: by a settle
-		// or a void, or by another Pay press that found it stale. Handing
-		// out this URL would leave a page beside a newer one, or on an
-		// invoice that is no longer payable. Close this session. If this
-		// expire fails, the recorded id lets the sweeps finish the job.
+		// The claim was closed meanwhile: the invoice was paid or voided, or
+		// another request found the claim too old. Close this page too, and do
+		// not give it out. If that fails, the sweeps do it later, by the saved
+		// ID.
 		if perr := ExpireStripeSession(ctx, sc, sess.ID); perr != nil {
 			slog.WarnContext(ctx, "checkout: expire of a replaced claim's session failed",
 				"claim_id", claim.ID, "error", perr)
@@ -340,25 +301,24 @@ func (a *PaymentPage) mintForClaim(
 	return sess.URL, nil
 }
 
-// checkoutPendingRedriveLimit bounds how long a claim whose Stripe create
-// never landed may be re-driven: 25 minutes for a one-hour session. Stripe
-// requires expires_at at least 30 minutes ahead, and the expiry is fixed when
-// the claim is created, so the limit stops 5 minutes short of that. Past it,
-// a create that never reached Stripe can no longer succeed. Such a claim's
-// URL was never handed out, because mintForClaim returns a URL only once it
-// is recorded. So superseding the claim leaves nothing payable behind.
+// checkoutPendingRedriveLimit is how long the create of a claim without a
+// session may be sent again: 25 minutes. Stripe wants an expiry at least 30
+// minutes ahead, and the expiry is fixed at one hour after the claim was made,
+// which leaves 30; 5 are to be safe.
+//
+// Replacing such a claim after that is safe. Its page was never given out,
+// because mintForClaim returns a URL only once it is saved.
 const checkoutPendingRedriveLimit = domain.CheckoutSessionTTL - 30*time.Minute - 5*time.Minute
 
 func checkoutSessionExpiry(claim CheckoutClaim) time.Time {
 	return claim.CreatedAt.Add(domain.CheckoutSessionTTL)
 }
 
-// expireSupersededSessions expires, at Stripe, every superseded session of
-// the invoice that may still be live. A completed one means the customer
-// already paid it. It then returns ErrChargeInFlight, so no new session is
-// created, and the webhook or the reconciler settles the payment. A session
-// that can be neither expired nor confirmed closed fails the create, because
-// two payable pages for one invoice could take two payments.
+// expireSupersededSessions closes, at Stripe, every replaced page of the
+// invoice that may still be live. When one was paid it returns
+// ErrChargeInFlight, and the webhook or the reconciler records the payment.
+// When one cannot be closed it returns an error. In both cases no new page may
+// be made: two live pages could take two payments.
 func (a *PaymentPage) expireSupersededSessions(ctx context.Context, sc *stripe.Client, tenantID, invoiceID string) error {
 	live, err := a.sessions.ListUnresolvedForInvoice(ctx, tenantID, invoiceID)
 	if err != nil {
@@ -378,9 +338,7 @@ func (a *PaymentPage) expireSupersededSessions(ctx context.Context, sc *stripe.C
 		case errors.Is(perr, ErrSessionCompleted):
 			return ErrChargeInFlight
 		default:
-			// Unknown state: the superseded page may still take payment,
-			// so do not create another one beside it. Fail, and the
-			// customer retries.
+			// The page may still take a payment, so make no other beside it.
 			return fmt.Errorf("expire superseded payment page %s: %w", c.StripeSessionID, perr)
 		}
 	}

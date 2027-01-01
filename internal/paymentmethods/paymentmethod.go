@@ -1,10 +1,9 @@
-// Package paymentmethods is the customer-facing view of payment methods.
+// Package paymentmethods keeps the cards a customer has saved at Stripe, in
+// payment_methods. A customer can have several. One is the default, and it is
+// the one Hardcount charges.
 //
-// payment_methods rows are the canonical many-to-one store (multiple cards
-// per customer, one flagged default), and what billing reads.
-//
-// The operator routes run under API-key auth: tenantID comes from the auth
-// ctx and customerID from the URL path; both are pushed into BeginTx.
+// Cards are added by Stripe's webhooks, and managed by the operator through
+// the API.
 package paymentmethods
 
 import (
@@ -13,7 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// PaymentMethod mirrors one row in payment_methods.
+// PaymentMethod is one row of payment_methods.
 type PaymentMethod struct {
 	ID                    string
 	TenantID              string
@@ -25,14 +24,9 @@ type PaymentMethod struct {
 	CardLast4             string
 	CardExpMonth          int
 	CardExpYear           int
-	// CardFingerprint is Stripe's stable hash of the card number
-	// (CVC + expiry don't affect it). Same physical card → same
-	// fingerprint across re-tokenizations. Used by Upsert to dedupe:
-	// if a customer re-runs Add and produces a PM with the same
-	// fingerprint as an existing active row, the old row is detached
-	// and the new one inherits its is_default flag. Empty for legacy
-	// rows attached before the fingerprint plumbing existed (will
-	// re-collapse the next time the customer re-attaches the card).
+	// CardFingerprint is Stripe's value for the card number. It stays the same
+	// when the customer saves the same card again, so Upsert can replace the
+	// older row. Empty on old rows, and for a method that is not a card.
 	CardFingerprint string
 	IsDefault       bool
 	DetachedAt      *time.Time
@@ -40,8 +34,8 @@ type PaymentMethod struct {
 	UpdatedAt       time.Time
 }
 
-// View is the payment method as the API returns it and as the
-// payment_method.* webhooks carry it.
+// View returns the payment method as the API and the payment_method.* webhooks
+// show it.
 func (p PaymentMethod) View() domain.PaymentMethodView {
 	return domain.PaymentMethodView{
 		ID: p.ID, CustomerID: p.CustomerID, Type: p.Type, Chargeable: p.Chargeable(),
@@ -51,10 +45,10 @@ func (p PaymentMethod) View() domain.PaymentMethodView {
 	}
 }
 
-// IsActive — convenience for "attached and usable".
+// IsActive reports whether the method has not been removed.
 func (p PaymentMethod) IsActive() bool { return p.DetachedAt == nil }
 
 // Chargeable reports whether Hardcount can charge this method
-// (domain.PaymentMethodChargeable). One that isn't is saved and listed, and
-// is never the customer's default.
+// (domain.PaymentMethodChargeable). One it cannot is saved and listed, but is
+// never the default.
 func (p PaymentMethod) Chargeable() bool { return domain.PaymentMethodChargeable(p.Type) }

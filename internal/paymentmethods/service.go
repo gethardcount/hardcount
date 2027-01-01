@@ -15,51 +15,33 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/weblink"
 )
 
-// StripeAPI is the narrow subset of Stripe we need. Declared here instead
-// of depending on internal/payment so the paymentmethods package can be
-// tested with a fake and so internal/payment doesn't gain a reverse
-// dependency.
+// StripeAPI is what this package asks of Stripe. *StripeAdapter implements it.
 type StripeAPI interface {
-	// CreateSetupCheckoutSession creates a Stripe Checkout Session in
-	// setup mode and returns a hosted URL the customer can redirect to.
-	// successURL and cancelURL are separate so the SPA can render
-	// different copy based on the outcome (?status=success vs cancel).
-	// Used by the default web-v2 portal UI, which redirects rather than
-	// embedding Stripe Elements.
+	// CreateSetupCheckoutSession makes a page at Stripe where the customer
+	// adds a card without being charged, and returns its URL. Stripe then
+	// sends them to successURL or cancelURL.
 	CreateSetupCheckoutSession(ctx context.Context, stripeCustomerID, successURL, cancelURL string, metadata map[string]string) (checkoutURL, sessionID string, err error)
 
-	// EnsureStripeCustomer returns the customer's Stripe customer ID, or
-	// creates one if absent and saves it on the customer. Needed because a customer might not have a Stripe
-	// customer yet when they first land on the portal.
+	// EnsureStripeCustomer returns the customer's ID at Stripe. When they have
+	// none, it creates the Stripe customer and saves the ID.
 	EnsureStripeCustomer(ctx context.Context, tenantID, customerID string) (string, error)
 
-	// DetachPaymentMethod calls Stripe's detach endpoint. Best-effort — if
-	// Stripe has already detached (e.g. card expired and Stripe removed
-	// it), we still want to mark the local row detached.
+	// DetachPaymentMethod removes the card at Stripe. It returns
+	// errs.ErrNotFound when Stripe no longer has it.
 	DetachPaymentMethod(ctx context.Context, stripePaymentMethodID string) error
 
-	// SetDefaultPaymentMethod updates the Stripe Customer's
-	// invoice_settings.default_payment_method. Required so any Stripe-side
-	// off-session auto-charge uses the operator's chosen card, not the one
-	// Stripe last had on file. Pre-2026-05-29 SetDefault flipped the local
-	// row only; Stripe's default stayed stale. The adapter looks up the
-	// Stripe Customer ID via its customerLink (same pattern as
-	// EnsureStripeCustomer). Best-effort: returns error if Stripe is
-	// unreachable; caller logs + audits and the operator action still
-	// commits (local-wins, per Lago / Recurly / Chargebee).
+	// SetDefaultPaymentMethod makes the card the default of the Stripe
+	// customer too, so Stripe's own pages show the same one. Charges do not
+	// depend on it (ADR-053). When it fails, log it and go on.
 	SetDefaultPaymentMethod(ctx context.Context, tenantID, customerID, stripePaymentMethodID string) error
 
-	// FetchPaymentMethod looks up a Stripe PM's type and, for a card, its
-	// brand / last4 / exp / fingerprint. Used by the webhook handler when
-	// persisting a newly attached PM. Fingerprint drives dedupe-on-attach
-	// (see PostgresStore.Upsert).
+	// FetchPaymentMethod reads the method's type and, for a card, its details.
 	FetchPaymentMethod(ctx context.Context, stripePaymentMethodID string) (MethodDetails, error)
 }
 
-// MethodDetails bundles the facts the Stripe adapter returns at attach
-// time. Type is the method's type as Stripe names it. The card fields are
-// set only for a card; Fingerprint is the dedupe key — Stripe's stable hash
-// of the card number (CVC + expiry don't affect it).
+// MethodDetails is what Stripe says of a payment method. Type is Stripe's name
+// for it. The other fields are set for a card only. Fingerprint is
+// PaymentMethod.CardFingerprint.
 type MethodDetails struct {
 	Type        string
 	Brand       string
@@ -69,15 +51,9 @@ type MethodDetails struct {
 	Fingerprint string
 }
 
-// PaymentSetupSummaryWriter — REMOVED. The 1:1 customer_payment_setups
-// summary table was retired in migration 0097; paymentmethods.Service
-// no longer writes any denorm cache. Single source of truth:
-//   - customers.stripe_customer_id (the Stripe Customer mapping)
-//   - payment_methods rows (canonical per-PM, is_default flag tracks
-//     primary, detached_at marks removal for audit)
-//
-// Billing engine reads PaymentReadiness via a thin adapter that
-// queries customers + payment_methods directly. No more dual-write.
+// Service manages customers' saved cards. payment_methods says which cards a
+// customer has and which is the default; customers.stripe_customer_id says who
+// they are at Stripe. Keep no copy of either anywhere else.
 
 type Service struct {
 	store            Store
@@ -86,85 +62,71 @@ type Service struct {
 	auditLogger      AuditLogger
 }
 
-// setupCompletePath is the SPA route Stripe Checkout redirects to
-// after a successful (or canceled) setup-session. Public, no auth —
-// the customer landing here got there from an email link. The page reads ?status=success|cancel from
-// the query string for the appropriate copy.
+// setupCompletePath is the page Stripe sends the customer to after they add a
+// card or cancel. It needs no sign-in, because they came from an email.
+// ?status= says which of the two happened.
 const setupCompletePath = "/payment-method-added"
 
-// AuditLogger is the narrow audit surface paymentmethods needs.
-// Declared here (not imported from internal/audit) so the package
-// stays decoupled and testable with a fake. Production wires
-// *audit.Logger via SetAuditLogger in wire.go.
+// AuditLogger writes audit rows. *audit.Logger implements it.
 type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
-// NewService — `summary` parameter kept for back-compat with the
-// existing wire.go wiring (passes customerStore which used to
-// satisfy PaymentSetupSummaryWriter). Ignored. Remove this parameter
-// once the writer interface is fully retired across all builders.
+// NewService returns a Service. The last argument is not used.
 func NewService(store Store, stripe StripeAPI, _ any) *Service {
 	return &Service{store: store, stripe: stripe}
 }
 
 // SetCustomerPagesURL sets the address of the customer pages
-// (HOSTED_INVOICE_BASE_URL) that a
-// setup session returns the customer to when the caller passes no
-// return_url. Empty means there is no such page, so CreateSetupSession
-// refuses those calls.
+// (HOSTED_INVOICE_BASE_URL). A customer returns there from Stripe when the
+// caller gave no return_url. When it is empty, CreateSetupSession requires
+// one.
 func (s *Service) SetCustomerPagesURL(u string) {
 	s.customerPagesURL = strings.TrimSpace(u)
 }
 
-// SetAuditLogger wires the audit-log writer. With none, as in unit tests,
-// a change to a saved card writes no audit row; wired.Must stops the server
-// from starting that way.
+// SetAuditLogger sets what writes the audit rows. With none, as in unit tests,
+// no row is written; wired.Must stops the server from starting that way.
 func (s *Service) SetAuditLogger(a AuditLogger) {
 	s.auditLogger = a
 }
 
-// List returns active PMs for (tenantID, customerID). Ordered default
-// first for UI convenience.
+// List returns the customer's cards that are not removed, the default first.
 func (s *Service) List(ctx context.Context, tenantID, customerID string) ([]PaymentMethod, error) {
 	return s.store.List(ctx, tenantID, customerID)
 }
 
-// CustomersWithDefault reports which of customerIDs have an active default
-// payment method, in one read (see Store.CustomersWithDefault).
+// CustomersWithDefault reports which of these customers have a default card,
+// in one read.
 func (s *Service) CustomersWithDefault(ctx context.Context, tenantID string, customerIDs []string) (map[string]bool, error) {
 	return s.store.CustomersWithDefault(ctx, tenantID, customerIDs)
 }
 
-// CreateSetupSession returns a hosted Stripe Checkout URL the customer can
-// be redirected to for adding a new card without being charged. On
-// success Stripe fires setup_intent.succeeded, which the webhook handler
-// turns into a payment_methods row via AttachForWebhook.
+// CreateSetupSession makes a page at Stripe where the customer adds a card
+// without being charged, and returns its URL. When they have, Stripe's webhook
+// saves the card here (AttachForWebhook).
 func (s *Service) CreateSetupSession(ctx context.Context, tenantID, customerID, returnURL string) (checkoutURL, sessionID string, err error) {
 	if tenantID == "" || customerID == "" {
 		return "", "", errs.Required("tenant_id, customer_id")
 	}
-	// With no return_url and no HOSTED_INVOICE_BASE_URL, Stripe would have no
-	// page to send the customer back to. Refuse before any Stripe call.
+	// Stripe would have no page to send the customer back to, so refuse before
+	// calling it.
 	if returnURL == "" && s.customerPagesURL == "" {
 		return "", "", errs.ReturnAddressNotSet("HOSTED_INVOICE_BASE_URL")
 	}
-	// A caller's own return_url is the caller's input: one Stripe cannot send
-	// a customer back to is refused here, before any Stripe call.
+	// Check the caller's address before calling Stripe.
 	if returnURL != "" && !isFullURL(returnURL) {
 		return "", "", errs.Invalid("return_url", "must be a full http:// or https:// URL, such as https://app.example.com/payment-method-added")
 	}
-	// The default return URL is the public success page on the customer
-	// pages' address. The path must be a route the SPA has, or the customer lands
-	// on a blank page after Stripe.
+	// Return the customer to our own page. Its path must be one the web app
+	// has, or they see a blank page.
 	if returnURL == "" {
 		if returnURL, err = weblink.Build(s.customerPagesURL, nil, setupCompletePath); err != nil {
 			return "", "", err
 		}
 	}
-	// Split success vs. cancel into separate URLs via ?status= so the
-	// landing page can render the right copy without a separate route.
-	// Stripe Checkout calls one of the two URLs depending on outcome.
+	// Put the outcome in ?status=, so one page can show the right text for
+	// either.
 	successURL, err := weblink.Build(returnURL, url.Values{"status": {"success"}})
 	if err != nil {
 		return "", "", err
@@ -179,8 +141,8 @@ func (s *Service) CreateSetupSession(ctx context.Context, tenantID, customerID, 
 	}
 	stripeCustomerID, err := s.stripe.EnsureStripeCustomer(ctx, tenantID, customerID)
 	if err != nil {
-		// A refusal (Stripe not connected) reaches the caller as it is, so
-		// its sentence is the whole message.
+		// Return a refusal as it is, so the caller reads only its own
+		// sentence.
 		var de *errs.DomainError
 		if errors.As(err, &de) {
 			return "", "", err
@@ -195,31 +157,20 @@ func (s *Service) CreateSetupSession(ctx context.Context, tenantID, customerID, 
 	}
 	checkoutURL, sessionID, err = s.stripe.CreateSetupCheckoutSession(ctx, stripeCustomerID, successURL, cancelURL, metadata)
 	if err != nil {
-		// Nothing was minted — emit nothing. A failed Stripe call must not
-		// leave evidence of a capability that does not exist.
+		// No link was made, so write no audit row.
 		return "", "", err
 	}
-	// ADR-090 residual OWN-TX emission — legitimate here because there is no
-	// business transaction to ride: the real mutation is EXTERNAL (the Stripe
-	// Checkout session), and the only local write on this path
-	// (customers.stripe_customer_id, inside EnsureStripeCustomer) happens on
-	// the FIRST call for a customer and never again.
+	// Write an audit row for every link, because whoever has it can add a card
+	// to this customer. It is a transaction of its own: the link is made at
+	// Stripe, and nothing else is saved here.
 	//
-	// So the row is emitted UNCONDITIONALLY for the operator action, NOT gated
-	// on that incidental mapping write: minting this URL is a card-capture
-	// CAPABILITY GRANT (anyone holding it can attach a payment method to this
-	// customer), and gating on the first-call-only write would silently
-	// un-audit every subsequent link for the same customer.
-	//
-	// The error PROPAGATES (never `_ =`): a capability the compliance log
-	// cannot record must not be handed back to the caller. The un-returned
-	// Stripe session is inert — it charges nothing and expires — and a retry
-	// mints a fresh one.
+	// If the row cannot be written, return the error and not the link. An
+	// unused link charges nothing and expires, and a new request makes
+	// another.
 	if s.auditLogger != nil {
-		// No label: this service holds no customer reader, and inventing one
-		// from request input would put an unverified value in an append-only
-		// record. The dashboard falls back to the resource type and
-		// deep-links resource_id.
+		// Leave the label empty. This service does not read the customer's
+		// name, and one taken from the request could be wrong in a row that is
+		// never changed. The dashboard links to the customer instead.
 		if err := s.auditLogger.Log(ctx, tenantID, domain.AuditActionUpdate, "customer", customerID, "", map[string]any{
 			"action":     "setup_session_created",
 			"session_id": sessionID,
@@ -230,28 +181,23 @@ func (s *Service) CreateSetupSession(ctx context.Context, tenantID, customerID, 
 	return checkoutURL, sessionID, nil
 }
 
-// isFullURL reports whether s is an absolute http or https URL with a host,
-// the rule start-up applies to HOSTED_INVOICE_BASE_URL.
+// isFullURL reports whether s is an http or https address with a host, as
+// HOSTED_INVOICE_BASE_URL must be.
 func isFullURL(s string) bool {
 	u, err := url.Parse(s)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
 
-// SetDefault flips is_default atomically in payment_methods, which billing
-// reads.
+// SetDefault makes this card the one Hardcount charges.
 func (s *Service) SetDefault(ctx context.Context, tenantID, customerID, paymentMethodID string) (PaymentMethod, error) {
 	pm, err := s.store.SetDefault(ctx, tenantID, customerID, paymentMethodID)
 	if err != nil {
 		return pm, err
 	}
 
-	// Push to Stripe (2026-05-29). Pre-fix this updated the local DB
-	// only; Stripe Customer's `invoice_settings.default_payment_method`
-	// stayed stale, and any Stripe-side off-session auto-charge picked
-	// whatever Stripe last had — including a PM the operator had just
-	// demoted. Best-effort: local save is source of truth (Lago/Recurly
-	// /Chargebee), Stripe failure logs + writes a stripe_sync_error to
-	// the audit row so ops can spot the divergence and retry.
+	// Tell Stripe too, so its pages show the same default. If that fails, the
+	// change here stands: charges use this one. The failure is logged and put
+	// on the audit row.
 	stripeSyncErr := ""
 	if pm.StripePaymentMethodID != "" {
 		if err := s.stripe.SetDefaultPaymentMethod(ctx, tenantID, customerID, pm.StripePaymentMethodID); err != nil {
@@ -278,11 +224,9 @@ func (s *Service) SetDefault(ctx context.Context, tenantID, customerID, paymentM
 	return pm, nil
 }
 
-// Detach marks the PM detached both in Stripe and locally and, if it was
-// the default, promotes the newest remaining chargeable PM to default — the
-// detach + promote run in a single store transaction so there is never a
-// committed "active cards but no default" window. The promoted default is
-// then best-effort synced to Stripe for display parity.
+// Detach removes a card at Stripe and here. If it was the default, the newest
+// card that can be charged becomes the default in the same transaction, and
+// Stripe is told.
 func (s *Service) Detach(ctx context.Context, tenantID, customerID, paymentMethodID string) (PaymentMethod, error) {
 	pm, err := s.store.Get(ctx, tenantID, paymentMethodID)
 	if err != nil {
@@ -293,19 +237,16 @@ func (s *Service) Detach(ctx context.Context, tenantID, customerID, paymentMetho
 	}
 
 	if err := s.stripe.DetachPaymentMethod(ctx, pm.StripePaymentMethodID); err != nil {
-		// Stripe returns 404 if already detached — treat that as success.
-		// Any other error bubbles up. We use errors.Is on a best-effort
-		// basis; most implementations wrap with enough context.
+		// Stripe no longer has the card, which is what we want. Return any
+		// other error.
 		if !errors.Is(err, errs.ErrNotFound) {
 			return PaymentMethod{}, fmt.Errorf("stripe detach: %w", err)
 		}
 	}
 
-	// Detach and promote a replacement default in one transaction: if the
-	// promote fails, the detach rolls back too, so a customer with an active
-	// chargeable method always has exactly one default. Without it, a failed
-	// promote would leave active cards but no default, and auto-charge off
-	// until the next card action.
+	// Remove the card and choose the new default together. Otherwise a
+	// customer could be left with cards and no default, and nothing would be
+	// charged.
 	detached, newDefault, err := s.store.DetachAndRebalance(ctx, tenantID, customerID, paymentMethodID)
 	if err != nil {
 		return PaymentMethod{}, err
@@ -321,13 +262,8 @@ func (s *Service) Detach(ctx context.Context, tenantID, customerID, paymentMetho
 		})
 	}
 
-	// Sync the auto-promoted default to Stripe's
-	// invoice_settings.default_payment_method. Best-effort + cosmetic: the
-	// charge path reads Hardcount's default directly (ADR-053), so this no
-	// longer decides which card is charged — it keeps Stripe-hosted
-	// surfaces (dashboard, Checkout) showing the same default the operator
-	// sees. A failure logs + audits a stripe_sync_error; the detach +
-	// promotion still stand (local-wins, same posture as SetDefault).
+	// Tell Stripe about the new default, as SetDefault does. The removal
+	// stands if this fails.
 	if newDefault != nil && newDefault.StripePaymentMethodID != "" {
 		stripeSyncErr := ""
 		if err := s.stripe.SetDefaultPaymentMethod(ctx, tenantID, customerID, newDefault.StripePaymentMethodID); err != nil {
@@ -354,14 +290,13 @@ func (s *Service) Detach(ctx context.Context, tenantID, customerID, paymentMetho
 	return detached, nil
 }
 
-// AttachForWebhook is AttachFromSetupIntent for payment.Stripe.HandleWebhook:
-// it returns the card as the API shows it (domain.PaymentMethodView), so
-// payment/ does not have to know about PaymentMethod. It returns nil for a
-// card already removed, which stays removed: the API does not list it.
+// AttachForWebhook saves a card as AttachFromSetupIntent does, for Stripe's
+// webhook. It returns the card as the API shows it, or nil for a card that was
+// removed before, which stays removed.
 //
-// eventType is the payment_method.* event the attach reports, and extra
-// its fields beside the card. The store queues it in the attach's
-// transaction when the attach changed the card (PostgresStore.Upsert).
+// eventType is the payment_method.* event to send, and extra its fields beside
+// the card. The event is queued with the card, and only if the card changed
+// (PostgresStore.Upsert).
 func (s *Service) AttachForWebhook(ctx context.Context, tenantID, customerID, stripePaymentMethodID string, makeDefault bool, eventType string, extra map[string]any) (*domain.PaymentMethodView, error) {
 	pm, err := s.attach(ctx, tenantID, customerID, stripePaymentMethodID, makeDefault, eventType, extra)
 	if err != nil {
@@ -374,39 +309,30 @@ func (s *Service) AttachForWebhook(ctx context.Context, tenantID, customerID, st
 	return &view, nil
 }
 
-// AttachFromSetupIntent saves a card Stripe holds for the customer as a
-// payment_methods row: the attach the webhook makes after
-// setup_intent.succeeded (through AttachForWebhook), for callers that send
-// no webhook event. Called with an RLS ctx already staged to the right
-// tenant+livemode.
+// AttachFromSetupIntent saves a card Stripe holds for the customer, and sends
+// no webhook event. AttachForWebhook is the same with one. ctx must carry the
+// tenant and the mode.
 //
-// makeDefault is set for a card saved through a Hardcount setup flow (the
-// operator's Add payment method link):
-// that card becomes the default, the card Hardcount charges next (ADR-021).
-// Without it the store's rule applies: the first card, or a card replacing
-// a default the bank refused for good, becomes the default; any other is
-// added beside it.
+// makeDefault is for a card the customer added through Hardcount's link: it
+// becomes the one to charge (ADR-021). Without it, the card becomes the
+// default only when there is none, or when the bank has refused the current
+// one for good.
 //
-// When the saved card is the default, Stripe's copy
-// (invoice_settings.default_payment_method) is set to it after the commit.
-// Best-effort and cosmetic, as in SetDefault: charges read Hardcount's default
-// (ADR-053), so a Stripe failure logs, lands as stripe_sync_error on the
-// audit row, and never fails the attach (or the webhook behind it).
+// Afterwards it:
 //
-// A card already removed stays removed (a late webhook, see
-// PostgresStore.Upsert): the removed row is returned, and no Stripe call or
-// audit row follows. When the attach moved the default from another card,
-// a default_changed audit row follows the attached one, as Set as default
-// and Remove's auto-promote write, so the log shows the charged card changed.
+//   - tells Stripe, if the card is now the default. A failure is logged and
+//     put on the audit row, as in SetDefault;
+//   - writes an audit row, and a second one when the default moved from
+//     another card.
 //
-// It queues no webhook event. The webhook's attach, which reports one, is
-// AttachForWebhook.
+// A card that was removed before stays removed. It is returned, and nothing
+// else happens.
 func (s *Service) AttachFromSetupIntent(ctx context.Context, tenantID, customerID, stripePaymentMethodID string, makeDefault bool) (PaymentMethod, error) {
 	return s.attach(ctx, tenantID, customerID, stripePaymentMethodID, makeDefault, "", nil)
 }
 
-// attach is AttachFromSetupIntent with the webhook event the store queues in
-// the attach's transaction ("" for none).
+// attach is AttachFromSetupIntent with the webhook event to queue, "" for
+// none.
 func (s *Service) attach(ctx context.Context, tenantID, customerID, stripePaymentMethodID string, makeDefault bool, eventType string, extra map[string]any) (PaymentMethod, error) {
 	details, err := s.stripe.FetchPaymentMethod(ctx, stripePaymentMethodID)
 	if err != nil {
@@ -477,9 +403,7 @@ func (s *Service) attach(ctx context.Context, tenantID, customerID, stripePaymen
 	return pm, nil
 }
 
-// pmLabel renders an operator-friendly resource label for audit_log.
-// "VISA ····4242" reads correctly in the AuditLog table without
-// leaking the full stripe_payment_method_id token.
+// pmLabel returns the card's name for the audit log, such as "VISA ····4242".
 func pmLabel(pm PaymentMethod) string {
 	if pm.CardBrand == "" && pm.CardLast4 == "" {
 		return pm.Type

@@ -23,7 +23,7 @@ var (
 	)
 )
 
-// recordPaymentCharge records a payment charge result ("succeeded" or "failed").
+// recordPaymentCharge counts a charge that "succeeded" or "failed".
 func recordPaymentCharge(result string) {
 	paymentCharges.WithLabelValues(result).Inc()
 }

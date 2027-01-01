@@ -2,12 +2,8 @@ package tax
 
 import "context"
 
-// NoneProvider is the zero-tax backend. Tenants pick this when they don't
-// collect tax at all (many B2B SaaS outside regulated jurisdictions, early
-// stage). Every Calculate returns a zero-tax Result with one zeroed line per
-// input; Commit is a no-op. Kept trivially simple so the engine can treat
-// tax as uniform across providers without a "tax_provider == 'none'" branch
-// in hot paths.
+// NoneProvider is for a tenant who collects no tax. Its tax is always zero, so
+// the callers need no special case.
 type NoneProvider struct{}
 
 func NewNoneProvider() *NoneProvider { return &NoneProvider{} }
@@ -15,12 +11,8 @@ func NewNoneProvider() *NoneProvider { return &NoneProvider{} }
 func (*NoneProvider) Name() string { return "none" }
 
 func (*NoneProvider) Calculate(_ context.Context, req Request) (*Result, error) {
-	// Honor the customer's exemption status so the invoice still renders the
-	// legally-required legend — a reverse-charge or exemption notice is owed to
-	// the buyer even when the seller collects no tax. Mirrors manual/stripe via
-	// the shared exemptResult helper, so all three providers are consistent
-	// (pre-fix none ignored CustomerStatus, so a none-tenant's reverse-charge
-	// customer got a bare $0 invoice with no legend).
+	// Keep the customer's status in the result. The invoice must print the
+	// exemption or reverse-charge notice even when the seller collects no tax.
 	switch req.CustomerStatus {
 	case StatusExempt:
 		return exemptResult("none", req, false, req.CustomerExemptReason), nil
@@ -38,9 +30,8 @@ func (*NoneProvider) Commit(_ context.Context, _, _ string) (CommitResult, error
 	return CommitResult{}, nil
 }
 
-// Reverse is a no-op — the none provider has no tax liability to reverse.
-// Returns an empty ReversalResult so the credit note flow treats it as
-// "nothing to record" without special-casing provider names.
+// Reverse does nothing: there is no tax to reverse. The empty result says
+// there is nothing to save.
 func (*NoneProvider) Reverse(_ context.Context, _ ReversalRequest) (*ReversalResult, error) {
 	return &ReversalResult{}, nil
 }

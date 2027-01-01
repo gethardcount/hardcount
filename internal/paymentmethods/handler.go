@@ -16,98 +16,83 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// Handler exposes the operator-side payment-method surface under
-// /v1/customers/{customer_id}/payment-methods: list / set-default /
-// detach, plus a "send setup link" affordance (email or copy-link) that
-// mints a Stripe Checkout setup URL the operator hands to the customer —
-// card data goes browser → Stripe, never the operator dashboard.
+// Handler serves an operator's view of a customer's saved cards, under
+// /v1/customers/{customer_id}/payment-methods: list, set the default, remove,
+// and send or copy a link to add one. The customer enters the card on Stripe's
+// own page, so no card number reaches Hardcount.
 type Handler struct {
 	svc         *Service
 	customers   CustomerReader
 	emailer     SetupLinkEmailer
 	auditLogger AuditLogger
-	// emailConfigured: whether this server can send email (SMTP_HOST set).
+	// emailConfigured is true when this server can send email (SMTP_HOST is
+	// set).
 	emailConfigured bool
 }
 
-// CustomerReader reads the customer: that it exists, and its email and name
-// for the setup-link email. *customer.PostgresStore is the real one.
+// CustomerReader reads the customer, to check that they exist and for the
+// email and name the setup link goes to. *customer.PostgresStore implements
+// it.
 type CustomerReader interface {
 	Get(ctx context.Context, tenantID, customerID string) (domain.Customer, error)
 }
 
-// SetupLinkEmailer dispatches the operator-initiated "add a payment
-// method" email. Satisfied by *email.Sender. operatorNote may be
-// empty — the template falls back to a default body when so.
+// SetupLinkEmailer emails a customer the link to add a card. With an empty
+// operatorNote the email has a standard text. *email.Sender implements it.
 type SetupLinkEmailer interface {
 	SendPaymentSetupLink(ctx context.Context, tenantID, to, customerName, operatorNote, setupURL string) error
 }
 
-// AuditLogger is declared in service.go — operator handler reuses
-// the same narrow interface.
-
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
-// SetCustomerReader wires the read of a customer's email and name.
+// SetCustomerReader sets where the customer is read from.
 func (h *Handler) SetCustomerReader(c CustomerReader) { h.customers = c }
 
-// SetEmailer wires the queue that send-setup-email puts its email on.
+// SetEmailer sets what queues the setup-link email.
 func (h *Handler) SetEmailer(e SetupLinkEmailer) { h.emailer = e }
 
-// SetEmailConfigured records whether this server can send email
-// (email.Sender.IsConfigured at boot). Zero value refuses send-setup-email
-// with 409 email_not_configured — the email is queued, so on a server with
-// no SMTP it used to answer 202 and then fail unseen.
+// SetEmailConfigured says whether this server can send email. If not,
+// send-setup-email answers 409 email_not_configured: the email would only wait
+// in the queue and fail, and the operator would never know.
 func (h *Handler) SetEmailConfigured(configured bool) { h.emailConfigured = configured }
 
-// SetAuditLogger wires audit on operator-initiated actions.
+// SetAuditLogger sets what records the operator's actions.
 func (h *Handler) SetAuditLogger(a AuditLogger) { h.auditLogger = a }
 
-// OperatorRoutes mounts the operator-side PM surface under
-// /v1/customers/{customer_id}/payment-methods. Industry parity: Chargebee, Lago, Orb
-// all expose operator-side list/setDefault/detach + a "send setup
-// link" affordance. Card-data entry stays customer-side via Stripe
-// Checkout, keeping every tenant in PCI SAQ-A scope. See
-// docs/adr/ for the PCI-scope rationale.
+// OperatorRoutes returns the routes. Mount them at
+// /v1/customers/{customer_id}/payment-methods. None may take card details: the
+// customer gives those to Stripe, which keeps card data, and the duties that
+// come with it, away from every tenant.
 func (h *Handler) OperatorRoutes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/", h.operatorList)
 	r.Post("/{pmID}/default", h.operatorSetDefault)
 	r.Delete("/{pmID}", h.operatorDetach)
-	// Mint a Stripe Checkout setup-session URL that the operator can
-	// hand to the customer (copy, email) so the
-	// customer can add a card themselves. The card data never touches
-	// the operator's dashboard — it goes browser → Stripe.js → Stripe.
+	// Make a link to Stripe's page for adding a card, for the operator to
+	// copy.
 	r.Post("/setup-session", h.operatorCreateSetupSession)
-	// Send the setup link as an email from Hardcount's branded sender to
-	// the customer's email on file. Industry-primary path (Stripe
-	// "Send Payment Method" + Chargebee "Request Payment Method" both
-	// default to email); copy-link via setup-session above stays the
-	// secondary path for non-email channels.
+	// Email that link to the customer's own address.
 	r.Post("/send-setup-email", h.operatorSendSetupEmail)
 	return r
 }
 
-// toResp is a payment method as the API returns it, the same shape the
-// payment_method.* webhooks carry (domain.PaymentMethodView).
+// toResp returns a payment method as the API and the payment_method.* webhooks
+// show it.
 func toResp(pm PaymentMethod) domain.PaymentMethodView { return pm.View() }
 
 type SetupSessionRequest struct {
 	ReturnURL string `json:"return_url,omitempty"`
 }
 
-// SetupSessionResponse is the setup-session 201: the Stripe Checkout page
-// that saves a card, and its session id.
+// SetupSessionResponse is the page at Stripe where the customer adds a card,
+// and its session ID.
 type SetupSessionResponse struct {
 	URL       string `json:"url"`
 	SessionID string `json:"session_id"`
 }
 
-// operatorIdentity reads tenant from the auth ctx and customer from
-// the URL path. The path arg name is "customer_id" to match the
-// existing /v1/customers/{customer_id}/... convention used elsewhere.
-// Returns ok=false on either missing piece so the
-// handler can 400 rather than silently fall through.
+// operatorIdentity returns the caller's tenant and the customer in the URL. ok
+// is false when either is missing.
 func operatorIdentity(r *http.Request) (tenantID, customerID string, ok bool) {
 	tenantID = auth.TenantID(r.Context())
 	customerID = chi.URLParam(r, "customer_id")
@@ -120,11 +105,8 @@ func (h *Handler) operatorList(w http.ResponseWriter, r *http.Request) {
 		respond.BadRequest(w, r, "missing tenant or customer id")
 		return
 	}
-	// Existence check: List legally returns empty for an unknown customer,
-	// so without this a typo'd or cross-tenant id read as "no cards on
-	// file" (200 []) instead of "no such customer" (the walked 200-empty-
-	// shell class; post-billing closeout, open item 2). Reuses the same
-	// lookup the setup-email path already 404s through.
+	// Check that the customer exists. For one who does not, the list would be
+	// empty, which reads as "no cards saved".
 	if _, err := h.customers.Get(r.Context(), tenantID, customerID); err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
 			respond.NotFound(w, r, "customer")
@@ -137,7 +119,6 @@ func (h *Handler) operatorList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// One customer's payment methods are read whole and paged here.
 	pms, err := h.svc.List(r.Context(), tenantID, customerID)
 	if err != nil {
 		respond.InternalError(w, r)
@@ -198,32 +179,32 @@ func (h *Handler) operatorDetach(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, http.StatusOK, toResp(pm))
 }
 
-// SendSetupEmailRequest is the operator-initiated send-email payload.
-// Note is optional — when present it prefaces the email body with
-// the operator's own context ("Your card expired", "We're moving you
-// to monthly billing"); when absent the template uses a generic body.
+// SendSetupEmailRequest is the body of send-setup-email. Note, when given,
+// opens the email in the operator's own words, such as "Your card expired".
 type SendSetupEmailRequest struct {
 	Note string `json:"note,omitempty"`
 }
 
-// SendSetupEmailResponse echoes the recipient address back to the
-// dashboard so the toast can read "Setup link sent to billing@acme.com"
-// — useful confirmation when a customer has multiple addresses on
-// different surfaces (profile vs billing_profile).
+// SendSetupEmailResponse says which address the link was sent to, so the
+// operator can see it is the right one.
 type SendSetupEmailResponse struct {
 	To      string `json:"to"`
 	Subject string `json:"subject"`
 }
 
-// operatorSendSetupEmail makes a Stripe setup page for the customer and emails
-// them the link to it. It answers 202 once the email is in the email queue:
-// the dispatcher sends it, and retries when the mail server is down.
+// operatorSendSetupEmail makes a page at Stripe for adding a card and emails
+// the customer the link. 202 means the email is queued; it is sent, and tried
+// again, in the background.
 //
-// Before it makes the page it refuses, in order: a bad body, a note over
-// 2,000 characters, an unknown customer (404), a customer with no email (422
-// missing_email) and a server that cannot send email (409
-// email_not_configured). When the email cannot be queued it answers 502
-// email_enqueue_failed; the page it made is then never used.
+// Before it makes the page it refuses, in this order:
+//
+//   - a bad body, or a note over 2,000 characters;
+//   - an unknown customer: 404;
+//   - a customer without an email: 422 missing_email;
+//   - a server that cannot send email: 409 email_not_configured.
+//
+// If the email cannot be queued it answers 502 email_enqueue_failed, and no
+// one uses the page.
 func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request) {
 	tenantID, customerID, ok := operatorIdentity(r)
 	if !ok {
@@ -260,8 +241,8 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 	if displayName == "" {
 		displayName = "there" // "Hi there," — fallback that reads naturally.
 	}
-	// After the customer lookup (an unknown customer stays a 404) and
-	// before the Stripe setup session is created.
+	// Check this after the customer, so an unknown one is a 404, and before
+	// the page is made.
 	if !h.emailConfigured {
 		respond.FromError(w, r, errs.EmailNotConfigured(), "payment_method")
 		return
@@ -273,13 +254,8 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := h.emailer.SendPaymentSetupLink(r.Context(), tenantID, email, displayName, note, url); err != nil {
-		// In production this is an outbox enqueue (writes a
-		// pending row that the dispatcher drains). Only path that
-		// can fail at this layer is a DB write error — SMTP issues
-		// surface later as a pending row with last_error populated.
-		// When the outbox is disabled (legacy direct-SMTP path),
-		// this same error covers SMTP misconfigure / handshake
-		// failures.
+		// The email only goes into a database table here, so this is a failed
+		// write. A mail server that fails shows later, on the queued row.
 		slog.ErrorContext(r.Context(), "operator setup email: enqueue",
 			"customer_id", customerID, "to", email, "stripe_session_id", sessionID, "error", err)
 		respond.Error(w, r, http.StatusBadGateway,
@@ -288,9 +264,8 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// No recipient address in the append-only row (GDPR erasure) — the
-	// row links to the customer, and the email outbox is the delivery
-	// record with the actual address.
+	// Leave the address out. Audit rows are never changed, so it could not be
+	// erased. The email queue has it.
 	_ = h.auditLogger.Log(r.Context(), tenantID, "update", "customer", customerID, displayName, map[string]any{
 		"action":     "setup_link_sent",
 		"session_id": sessionID,
@@ -302,12 +277,9 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-// operatorCreateSetupSession mints a Stripe Checkout-mode SetupSession
-// URL the operator can hand to the customer. Card capture happens
-// browser → Stripe.js → Stripe; the operator's dashboard never sees
-// card data. Industry-standard "send setup link" affordance.
-// Response: { url, session_id }. The url is single-use, expires per
-// Stripe's session policy (~24h).
+// operatorCreateSetupSession makes a page at Stripe for adding a card and
+// returns its URL, for the operator to give to the customer. Stripe lets it be
+// used once, and it expires after about a day.
 func (h *Handler) operatorCreateSetupSession(w http.ResponseWriter, r *http.Request) {
 	tenantID, customerID, ok := operatorIdentity(r)
 	if !ok {

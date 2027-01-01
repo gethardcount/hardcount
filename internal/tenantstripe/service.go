@@ -1,3 +1,5 @@
+// Package tenantstripe keeps each tenant's Stripe keys and webhook secrets, one
+// connection for each mode, and serves the settings page that changes them.
 package tenantstripe
 
 import (
@@ -16,13 +18,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// StripeClientFactory builds a *stripe.Client from a secret key. Injected so
-// tests can substitute a fake without hitting the network.
+// StripeClientFactory returns a Stripe client for a secret key. Tests pass one
+// that makes no network call.
 type StripeClientFactory func(secretKey string) *stripe.Client
 
-// Service coordinates credential writes + a post-write Stripe verify so the
-// tenant gets immediate feedback that their key works ("Connected as Acme
-// Inc.") rather than discovering it later when their first invoice fails.
+// Service saves a tenant's Stripe keys and checks them with Stripe at once, so
+// the operator learns now, and not at the first failed charge, that a key is
+// wrong.
 type Service struct {
 	store  *Store
 	newCli StripeClientFactory
@@ -37,8 +39,8 @@ func NewService(store *Store, newCli StripeClientFactory) *Service {
 	}
 }
 
-// ConnectInput is the HTTP-facing body for POST /v1/settings/stripe. TenantID
-// is not in the body — it's derived from the auth key on the handler.
+// ConnectInput is the body of POST /v1/settings/stripe. The tenant is the
+// caller's, never in the body.
 type ConnectInput struct {
 	Livemode       bool   `json:"livemode"`
 	SecretKey      string `json:"secret_key"`
@@ -47,15 +49,12 @@ type ConnectInput struct {
 }
 
 // checkMode returns errs.ErrForbidden when livemode is not the caller's own
-// mode. Each mode has its own Stripe connection, and a caller manages only
-// the one of its own mode, as it does with all other data: an API key the
-// mode it was made in, a dashboard session the mode it is in. Settings →
-// Payments shows that mode's connection, and the Test/Live toggle switches
-// the mode. Every write this service takes from a request calls checkMode
-// first, before it validates or writes anything. So the write and the
-// handler's audit row run in the mode of the connection they change. A ctx
-// with no mode returns postgres.ErrLivemodeUnset: that is a bug at the entry
-// point, and nothing guesses a mode in its place.
+// mode: the mode an API key was made in, or the one a dashboard session is in.
+// Each mode has its own Stripe connection.
+//
+// Every write here calls it first. So the write and its audit row are in the
+// mode of the connection they change. A ctx without a mode is a bug, and
+// returns postgres.ErrLivemodeUnset.
 func checkMode(ctx context.Context, livemode bool) error {
 	own, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -70,12 +69,12 @@ func checkMode(ctx context.Context, livemode bool) error {
 		ownLabel, ownLabel, other, other, other))
 }
 
-// Connect validates key shapes, writes the credentials, then calls Stripe
-// with the supplied secret to confirm it works and capture account identity.
-// A verify failure does NOT roll back the write — the row is persisted so
-// the UI can show "connected but failing verify: <reason>" and the tenant
-// can retry without re-entering keys. A caller that may not manage the mode
-// gets errs.ErrForbidden, and nothing is written or sent to Stripe.
+// Connect checks the form of the keys, saves them, and then asks Stripe
+// whether the secret key works and whose it is.
+//
+// If Stripe refuses it or does not answer, the keys stay saved. The dashboard
+// shows why, and the operator need not enter them again. A mode that is not
+// the caller's is errs.ErrForbidden, and nothing is saved or sent.
 func (s *Service) Connect(ctx context.Context, tenantID string, in ConnectInput) (domain.StripeProviderCredentials, error) {
 	if tenantID == "" {
 		return domain.StripeProviderCredentials{}, errs.Required("tenant_id")
@@ -102,8 +101,7 @@ func (s *Service) Connect(ctx context.Context, tenantID string, in ConnectInput)
 		return domain.StripeProviderCredentials{}, err
 	}
 
-	// Verify by calling /v1/account with the supplied key. A 200 confirms
-	// the key is valid and scoped to the intended Stripe account.
+	// Ask Stripe for the account of this key. An answer means the key works.
 	sc := s.newCli(in.SecretKey)
 	acct, verifyErr := sc.V1Accounts.Retrieve(ctx, nil)
 	if verifyErr != nil {
@@ -129,11 +127,9 @@ func (s *Service) Connect(ctx context.Context, tenantID string, in ConnectInput)
 	return creds, nil
 }
 
-// List returns the public view of the caller's own mode's connection, as a
-// list of at most one. The store reads it as the caller in ctx, under
-// row-level security, so the other mode's connection never shows. A ctx
-// without the tenant returns postgres.ErrTenantUnset, and one without the
-// mode returns postgres.ErrLivemodeUnset.
+// List returns the connection of the caller's own mode, without secrets, as a
+// list of one or none. With no tenant on ctx it returns
+// postgres.ErrTenantUnset, and with no mode postgres.ErrLivemodeUnset.
 func (s *Service) List(ctx context.Context, tenantID string) ([]domain.StripeProviderCredentials, error) {
 	if tenantID == "" {
 		return nil, errs.Required("tenant_id")
@@ -141,9 +137,8 @@ func (s *Service) List(ctx context.Context, tenantID string) ([]domain.StripePro
 	return s.store.ListByTenant(ctx, tenantID)
 }
 
-// Delete removes credentials for a single mode. Returns errs.ErrNotFound if
-// no row exists — handler translates to 404 — and errs.ErrForbidden when the
-// caller may not manage the mode.
+// Delete removes the connection of one mode. It returns errs.ErrNotFound when
+// there is none, and errs.ErrForbidden when the mode is not the caller's.
 func (s *Service) Delete(ctx context.Context, tenantID string, livemode bool) error {
 	if tenantID == "" {
 		return errs.Required("tenant_id")
@@ -154,13 +149,13 @@ func (s *Service) Delete(ctx context.Context, tenantID string, livemode bool) er
 	return s.store.Delete(ctx, tenantID, livemode)
 }
 
-// SetWebhookSecret completes the second half of the two-step BYOS setup
-// (connect API keys → register endpoint in Stripe → paste whsec_ here) without
-// forcing the tenant to re-enter API keys. Stripe isn't re-probed: the key was
-// already verified on Connect, and the new secret is HMAC-validated per
-// incoming webhook rather than at save time. Returns errs.ErrNotFound if the
-// tenant hasn't connected API keys yet — caller must finish Connect first —
-// and errs.ErrForbidden when the caller may not manage the mode.
+// SetWebhookSecret saves the webhook secret. The operator has it only after
+// they connect the API keys and add the endpoint in Stripe, so this must not
+// ask for the keys again.
+//
+// Stripe is not asked to check it. A wrong one shows when the next webhook
+// fails its signature check. It returns errs.ErrNotFound when no API keys are
+// saved, and errs.ErrForbidden when the mode is not the caller's.
 func (s *Service) SetWebhookSecret(ctx context.Context, tenantID string, livemode bool, secret string) (domain.StripeProviderCredentials, error) {
 	if tenantID == "" {
 		return domain.StripeProviderCredentials{}, errs.Required("tenant_id")
@@ -178,55 +173,51 @@ func (s *Service) SetWebhookSecret(ctx context.Context, tenantID string, livemod
 	return s.store.SetWebhookSecret(ctx, tenantID, livemode, secret)
 }
 
-// GetPlaintext returns the decrypted keys for a (tenant, mode) — used by the
-// client resolver and webhook verifier. Not wired to any HTTP route.
+// GetPlaintext returns the decrypted secrets for a tenant and mode. No API
+// route uses it.
 func (s *Service) GetPlaintext(ctx context.Context, tenantID string, livemode bool) (PlaintextSecrets, error) {
 	return s.store.GetPlaintext(ctx, tenantID, livemode)
 }
 
-// ListAccounts returns every tenant and mode with stored Stripe keys, across
-// all tenants, for the restore catch-up. Not wired to any HTTP route.
+// ListAccounts returns every tenant and mode with stored Stripe keys, for the
+// restore catch-up. No API route uses it.
 func (s *Service) ListAccounts(ctx context.Context) ([]Account, error) {
 	return s.store.ListAccounts(ctx)
 }
 
-// MarkKeyRejected records that Stripe refused this tenant's key for the mode
-// when a charge used it (401, or 403 for a restricted key without
-// permission). Settings → Payments then shows the same notice a failed
-// Connect check does. Reconnecting (MarkVerified) or the next charge that
-// goes through (ClearKeyRejected) clears it. Implements
-// payment.StripeKeyHealth.
+// MarkKeyRejected records that Stripe refused the key when a charge used it:
+// 401, or 403 for a restricted key without the permission. Settings → Payments
+// then shows it, as it shows a failed Connect. Connecting again clears it, and
+// so does the next charge that goes through (ClearKeyRejected). Service
+// implements payment.StripeKeyHealth.
 func (s *Service) MarkKeyRejected(ctx context.Context, tenantID string, livemode bool, stripeMessage string) error {
 	return s.store.MarkVerifyFailed(ctx, tenantID, livemode, stripeMessage, VerifyErrorRejected)
 }
 
-// ClearKeyRejected removes the refused-key notice once a charge has gone
-// through with the stored key. Implements payment.StripeKeyHealth.
+// ClearKeyRejected removes that mark once a charge has gone through with the
+// stored key.
 func (s *Service) ClearKeyRejected(ctx context.Context, tenantID string, livemode bool) error {
 	return s.store.ClearKeyRejected(ctx, tenantID, livemode)
 }
 
-// LookupEndpoint resolves an opaque webhook endpoint id to the owning tenant
-// plus its decrypted signing secret. The webhook handler calls this before
-// verifying the signature on an incoming Stripe event.
+// LookupEndpoint returns the tenant and the webhook secret of an endpoint ID.
+// The webhook handler calls it before it checks an event's signature.
 func (s *Service) LookupEndpoint(ctx context.Context, endpointID string) (EndpointLookup, error) {
 	return s.store.GetByID(ctx, endpointID)
 }
 
 // Kinds of a failed key check, stored in last_verified_error_kind.
 const (
-	// VerifyErrorRejected: Stripe answered and refused the key (a 4xx:
-	// invalid, revoked, or a restricted key without access to the account).
+	// VerifyErrorRejected: Stripe refused the key (a 4xx). It is wrong,
+	// revoked, or restricted without access to the account.
 	VerifyErrorRejected = "rejected"
-	// VerifyErrorUnavailable: no answer from Stripe (network failure,
-	// timeout) or a 429/5xx, so the key was not checked at all.
+	// VerifyErrorUnavailable: Stripe did not answer, or answered 429 or 5xx,
+	// so nothing is known about the key.
 	VerifyErrorUnavailable = "unavailable"
 )
 
-// describeVerifyError turns a failed GET /v1/account into the kind of failure
-// and one sentence for the operator. When Stripe answered, the sentence is
-// Stripe's own. Otherwise (no answer, or one that could not be read) it is
-// the error's text.
+// describeVerifyError returns the kind of a failed key check and one sentence
+// for the operator: Stripe's own when it answered, else the error's text.
 func describeVerifyError(err error) (kind, msg string) {
 	var se *stripe.Error
 	if errors.As(err, &se) {
@@ -243,9 +234,9 @@ func describeVerifyError(err error) (kind, msg string) {
 	return VerifyErrorUnavailable, err.Error()
 }
 
-// validateKeyShape rejects obviously-wrong keys before touching the DB. The
-// Stripe verify call catches revoked/bad keys but catching "sk_live_ on test
-// mode" here gives a field-level error the UI can highlight.
+// validateKeyShape refuses a key whose prefix is wrong, such as a live key for
+// test mode, before anything is saved. The error names the field. Whether the
+// key works, only Stripe can say.
 func validateKeyShape(secret, publishable, webhook string, livemode bool) error {
 	wantSK := "sk_test_"
 	wantPK := "pk_test_"
@@ -277,8 +268,8 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 	return false
 }
 
-// accountDisplayName picks a human-friendly name from a Stripe account. Falls
-// back through business name → dashboard display name → email → "".
+// accountDisplayName returns the account's business name, or else its
+// dashboard name, or else its email.
 func accountDisplayName(acct *stripe.Account) string {
 	if acct == nil {
 		return ""

@@ -11,8 +11,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 )
 
-// HostedSessionLedger is the slice of the checkout-session ledger the hosted
-// sweep needs. *CheckoutSessionStore implements it.
+// HostedSessionLedger keeps the claims of payment pages. *CheckoutSessionStore
+// implements it.
 type HostedSessionLedger interface {
 	ListHostedToReconcile(ctx context.Context, checkedBefore time.Time, limit int) ([]CheckoutClaim, error)
 	MarkSessionCompleted(ctx context.Context, tenantID, claimID string) error
@@ -20,7 +20,7 @@ type HostedSessionLedger interface {
 	TouchReconcile(ctx context.Context, tenantID, claimID string) error
 }
 
-// CheckoutSessionReader reads a Checkout Session's outcome at Stripe.
+// CheckoutSessionReader reads what became of a Checkout session at Stripe.
 // *LiveStripeClient implements it.
 type CheckoutSessionReader interface {
 	GetCheckoutSession(ctx context.Context, sessionID string) (CheckoutSessionResult, error)
@@ -35,47 +35,40 @@ type CheckoutSessionResult struct {
 	CustomerID      string // the Stripe customer the session saved the card to
 }
 
-// CheckoutCardRecorder records the card a finished Checkout session saved as
-// the customer's payment method. *Stripe implements it (RecordCheckoutCard),
-// shared with the checkout.session.completed webhook.
+// CheckoutCardRecorder saves the card a customer used on a payment page.
+// *Stripe implements it, and the checkout.session.completed webhook uses the
+// same method.
 type CheckoutCardRecorder interface {
 	RecordCheckoutCard(ctx context.Context, tenantID, customerID, stripeCustomerID, purpose string) error
 }
 
-// hostedSweepGrace is how long a session must sit unchecked (since it was
-// created, filled or last looked at) before the sweep asks Stripe about it,
-// so the payment_intent.succeeded webhook records an ordinary payment first.
+// hostedSweepGrace is how long to leave a session alone, since it was created,
+// filled or last looked at, before asking Stripe about it. The webhook usually
+// records the payment within that time.
 const hostedSweepGrace = 5 * time.Minute
 
-// SetHostedSessions wires the hosted-page sweep. Unwired (tests, Stripe not
-// configured), the sweep does nothing.
+// SetHostedSessions sets what the check of payment pages needs. Without it
+// that check does nothing.
 func (r *Reconciler) SetHostedSessions(ledger HostedSessionLedger, reader CheckoutSessionReader, cards CheckoutCardRecorder) {
 	r.hostedLedger = ledger
 	r.hostedReader = reader
 	r.hostedCards = cards
 }
 
-// sweepHostedSessions asks Stripe how each unresolved hosted Checkout
-// session stands. It exists for the payment no webhook reported: the hosted
-// PI is not on the invoice until it settles, so the PI sweeps above can never
-// find it, and the invoice would stay unpaid (and blocked from Hardcount charges)
-// until someone noticed.
+// sweepHostedSessions asks Stripe what became of each payment page whose
+// result is not known. It finds the payment whose webhook was lost. Until it
+// is recorded such a payment is not on the invoice, so sweepUnknown cannot
+// find it, and the invoice would stay unpaid.
 //
-//   - complete and paid -> settle through the shared primitive. That records
-//     the payment, or, when the invoice was paid by another PaymentIntent in
-//     the meantime, raises payment.duplicate_charge (or
-//     payment.received_on_voided_invoice) for the operator to refund. Then
-//     record the card the session saved (ADR-021), which otherwise only the
-//     lost checkout.session.completed webhook would have done.
-//   - expired -> record it; nothing was paid.
-//   - anything else, or an error -> touch the row so the queue rotates, and
-//     look again next tick.
+//   - Paid: it records the payment, and then the card (ADR-021). If the
+//     invoice was paid another way meanwhile, this is a second payment, and
+//     the operator gets an event to refund it.
+//   - Expired: it records that. Nothing was paid.
+//   - Anything else, or an error: it moves the session to the back of the
+//     queue. So does a check that panics (guardRow).
 //
-// It calls SettleSucceeded directly rather than r.settle, whose "already
-// paid, skip" shortcut would swallow exactly the duplicate this sweep exists
-// to surface.
-//
-// A check that panics is touched like one that failed (guardRow).
+// It calls SettleSucceeded and not r.settle, which skips an invoice that is
+// paid already, and would hide exactly that second payment.
 func (r *Reconciler) sweepHostedSessions(ctx context.Context, limit int, panics *scheduler.Panics) (int, []error) {
 	if r.hostedLedger == nil || r.hostedReader == nil {
 		return 0, nil
@@ -90,8 +83,8 @@ func (r *Reconciler) sweepHostedSessions(ctx context.Context, limit int, panics 
 		if ctx.Err() != nil {
 			return resolved, errs // see sweep
 		}
-		// A panic leaves done false and err nil, so the session is touched
-		// below.
+		// After a panic done is false and err nil, so the session goes to the
+		// back of the queue below.
 		var (
 			done bool
 			err  error
@@ -133,8 +126,8 @@ func (r *Reconciler) reconcileHostedSession(ctx context.Context, c CheckoutClaim
 		return true, nil
 	case "complete":
 		if sess.PaymentStatus != "paid" || sess.PaymentIntentID == "" {
-			// Cards are the only method offered, so a complete session is
-			// paid. Anything else is unexpected: leave it for a person.
+			// The page takes only cards, so a finished session is paid. Leave
+			// anything else for a person.
 			slog.WarnContext(ctx, "reconcile: hosted session complete but not paid",
 				"claim_id", c.ID, "stripe_session_id", c.StripeSessionID,
 				"payment_status", sess.PaymentStatus)
@@ -153,16 +146,16 @@ func (r *Reconciler) reconcileHostedSession(ctx context.Context, c CheckoutClaim
 		if err := r.settler.SettleSucceeded(ctx, c.TenantID, inv, pi.ID, pi.AmountReceivedCents, SourceReconciler); err != nil {
 			return false, fmt.Errorf("settle hosted payment: %w", err)
 		}
-		// Before marking the row completed: a failed card record keeps the row
-		// unresolved, so the next tick tries again (the settle above is then a
-		// no-op on the paid invoice).
+		// Save the card before marking the session. If it fails, the next run
+		// tries again, and recording the payment again changes nothing.
 		if r.hostedCards != nil && sess.CustomerID != "" {
 			if err := r.hostedCards.RecordCheckoutCard(ctx, c.TenantID, inv.CustomerID, sess.CustomerID, PurposeHostedInvoicePay); err != nil {
 				return false, fmt.Errorf("record the session's card: %w", err)
 			}
 		}
 		if err := r.hostedLedger.MarkSessionCompleted(ctx, c.TenantID, c.ID); err != nil {
-			// Settled; the row comes back next tick and settles as a no-op.
+			// The payment is recorded. The next run reads this session again,
+			// which changes nothing.
 			return true, fmt.Errorf("mark completed: %w", err)
 		}
 		return true, nil

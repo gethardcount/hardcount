@@ -2,22 +2,10 @@ package payment
 
 import "strings"
 
-// stripeDeclineHumanMessage maps Stripe's machine-readable decline_code
-// values to operator-facing English. Sourced from Stripe's official
-// documentation: https://docs.stripe.com/declines/codes
-//
-// Why a curated map rather than mechanical title-case humanization:
-//   - Some codes don't read as English when title-cased ("Do not honor.",
-//     "Lost card.", "Pickup card." — terse and ambiguous).
-//   - Stripe's docs already provide operator-safe phrasings; using them
-//     keeps Hardcount's UI consistent with how Stripe's own dashboard
-//     renders the same codes.
-//   - Operator copy is uniform regardless of which code surfaces (no
-//     mix of "Insufficient funds" and "Pickup card.").
-//
-// Codes not in this map fall back to title-case humanization via
-// humanizeDeclineCode — covers new codes Stripe adds without
-// requiring a code update.
+// stripeDeclineHumanMessage is what to tell an operator for each of Stripe's
+// decline codes, after https://docs.stripe.com/declines/codes. The codes alone
+// read badly: "Do not honor", "Pickup card". A code that is not here is turned
+// into words (humanizeDeclineCode).
 var stripeDeclineHumanMessage = map[string]string{
 	// Generic / issuer rejection.
 	"card_declined":   "The card was declined by the issuer.",
@@ -68,9 +56,8 @@ var stripeDeclineHumanMessage = map[string]string{
 	"testmode_decline": "Test card declined as expected.",
 }
 
-// declineCodeToOperatorMessage returns the operator-facing message for
-// a Stripe decline_code. Returns empty when code is empty (caller
-// should fall back to a generic "Card was declined" message).
+// declineCodeToOperatorMessage returns what to tell an operator for a decline
+// code, or "" when there is no code.
 func declineCodeToOperatorMessage(code string) string {
 	if code == "" {
 		return ""
@@ -78,9 +65,7 @@ func declineCodeToOperatorMessage(code string) string {
 	if msg, ok := stripeDeclineHumanMessage[strings.ToLower(code)]; ok {
 		return msg
 	}
-	// Fallback: title-case the snake_case code. Covers new codes
-	// Stripe adds without requiring a code update; the result reads
-	// reasonably for most codes (e.g. a future
-	// "verification_required" → "Verification required.").
+	// A code Stripe added later: "verification_required" becomes "Verification
+	// required."
 	return humanizeDeclineCode(code) + "."
 }

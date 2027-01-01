@@ -13,25 +13,19 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// CustomerStripeLink is the narrow surface the adapter uses to
-// read/write the Stripe Customer ID mapping. customers.stripe_customer_id
-// has been the canonical home since migration 0096; this interface
-// abstracts the customer store so the adapter doesn't gain a hard
-// dependency on internal/customer (which would create a cycle).
+// CustomerStripeLink reads a customer and saves their Stripe ID.
+// *customer.PostgresStore implements it. It is an interface because importing
+// internal/customer here would make a cycle.
 type CustomerStripeLink interface {
 	Get(ctx context.Context, tenantID, customerID string) (domain.Customer, error)
 	SetStripeCustomerID(ctx context.Context, tenantID, customerID, stripeCustomerID string) error
-	// GetBillingProfile returns the billing profile (legal_name, phone,
-	// address, tax_status) so EnsureStripeCustomer can pre-populate
-	// the Stripe Customer object at create time instead of leaving
-	// email/name/address null. ErrNotFound = customer doesn't have a
-	// profile yet — adapter passes only the Customer-level fields.
+	// GetBillingProfile reads the billing profile, for a new Stripe customer.
+	// errs.ErrNotFound means they have none yet.
 	GetBillingProfile(ctx context.Context, tenantID, customerID string) (domain.CustomerBillingProfile, error)
 }
 
-// StripeAdapter wires the payment-methods Service to the existing
-// payment.StripeClients pool. Mode-aware — ResolveCtx(ctx) returns the right
-// client for the caller's livemode, set from the auth ctx.
+// StripeAdapter implements StripeAPI with the tenant's own Stripe client for
+// the mode on ctx.
 type StripeAdapter struct {
 	clients      *payment.StripeClients
 	customerLink CustomerStripeLink
@@ -49,30 +43,25 @@ func (a *StripeAdapter) client(ctx context.Context) (*stripe.Client, error) {
 		return nil, fmt.Errorf("read Stripe credentials: %w", err)
 	}
 	if c == nil {
-		// Typed, so the API answers 409 with a sentence the operator can act
-		// on. As a bare error it reached the caller as a 500 "internal error".
+		// Return this error, which the API answers with 409 and a sentence the
+		// operator can act on. A plain one would be a 500.
 		return nil, errs.StripeNotConnected()
 	}
 	return c, nil
 }
 
-// EnsureStripeCustomer resolves (or lazily creates) the Stripe customer
-// for this Hardcount customer. Single source of truth: customers.stripe_customer_id
-// (migration 0096). A Hardcount customer without a Stripe Customer record
-// gets one created here on first PM action; subsequent calls
-// short-circuit on the persisted ID.
+// EnsureStripeCustomer implements StripeAPI. The ID is kept in
+// customers.stripe_customer_id.
 //
-// Stripe client lookup uses explicit (tenantID, livemode) rather than
-// `ResolveCtx` so this method works on BOTH authenticated portal requests
-// (auth.TenantID populated) and public token-authenticated requests
-// (hosted-invoice Pay flow — no auth ctx, tenantID comes from the
-// public_token row, livemode pinned by hostedinvoice.resolveInvoice).
+// It finds the Stripe client by tenantID and the mode, not by the tenant on
+// ctx, because the public invoice page calls it too, and a request there has
+// no signed-in tenant.
 func (a *StripeAdapter) EnsureStripeCustomer(ctx context.Context, tenantID, customerID string) (string, error) {
 	cust, err := a.customerLink.Get(ctx, tenantID, customerID)
 	if err != nil {
-		// A read error is not "no Stripe customer yet": creating one here
-		// re-mapped the customer to a new, empty Stripe customer, stranding
-		// the saved card on the old one.
+		// Return the error. Taken for "no Stripe customer yet", it would
+		// create a second one, and the cards saved on the first could no
+		// longer be charged.
 		return "", fmt.Errorf("read customer %s: %w", customerID, err)
 	}
 	if cust.StripeCustomerID != "" {
@@ -88,21 +77,12 @@ func (a *StripeAdapter) EnsureStripeCustomer(ctx context.Context, tenantID, cust
 		return "", fmt.Errorf("read Stripe credentials for tenant=%s livemode=%v: %w", tenantID, livemode, err)
 	}
 	if sc == nil {
-		// Typed for the same reason as client(): a customer Hardcount has not yet
-		// sent to Stripe reached this first, and answered 500.
+		// The same error as client() returns, for the same reason.
 		return "", errs.StripeNotConnected()
 	}
 
-	// Pre-populate the Stripe Customer with the Hardcount-side fields
-	// (email + display name + billing profile if present) at create
-	// time. Pre-2026-05-29 this created the row with metadata only,
-	// leaving email/name/address null on Stripe — Checkout couldn't
-	// pre-fill the email field, Stripe Dashboard showed a blank
-	// customer row for support, and downstream UpsertBillingProfile
-	// was the only path that ever populated those fields. Reading
-	// + pushing here matches Lago / Recurly / Chargebee: every
-	// platform's create-customer-on-Stripe call carries the
-	// upstream's known fields, not just an ID.
+	// Send Stripe what Hardcount knows of the customer, so its pages can fill
+	// in the email and its dashboard shows a name.
 	params := &stripe.CustomerCreateParams{
 		Metadata: map[string]string{
 			"hardcount_tenant_id":   tenantID,
@@ -115,14 +95,12 @@ func (a *StripeAdapter) EnsureStripeCustomer(ctx context.Context, tenantID, cust
 	if cust.DisplayName != "" {
 		params.Name = stripe.String(cust.DisplayName)
 	}
-	// Billing profile is best-effort: a customer can be created via
-	// API without a profile (set up later via UpsertBillingProfile).
-	// ErrNotFound is the normal case for brand-new customers.
+	// Most new customers have no billing profile yet, so go on without one.
 	bp, bpErr := a.customerLink.GetBillingProfile(ctx, tenantID, customerID)
 	if bpErr == nil {
 		if bp.LegalName != "" {
-			// Legal name on the billing profile overrides display
-			// name on Stripe — matches SyncBillingProfile's choice.
+			// The legal name goes before the display name, as in
+			// SyncBillingProfile.
 			params.Name = stripe.String(bp.LegalName)
 		}
 		if bp.Phone != "" {
@@ -146,12 +124,8 @@ func (a *StripeAdapter) EnsureStripeCustomer(ctx context.Context, tenantID, cust
 		case domain.TaxStatusStandard, "":
 			params.TaxExempt = stripe.String(string(stripe.CustomerTaxExemptNone))
 		}
-		// Pre-populate tax_ids[] on the new Stripe Customer when the
-		// billing profile has one. Stripe accepts tax_id_data on
-		// create; later updates flow through the dedicated tax_ids
-		// reconcile in payment.StripeBillingSync. Without this, a
-		// new Stripe Customer would briefly show an empty Tax IDs
-		// tab even though the operator already filled in VAT/GST.
+		// Send the tax ID now. Later changes go through
+		// payment.StripeBillingSync.
 		if bp.TaxID != "" && bp.TaxIDType != "" {
 			params.TaxIDData = []*stripe.CustomerCreateTaxIDDataParams{{
 				Type:  stripe.String(bp.TaxIDType),
@@ -165,11 +139,9 @@ func (a *StripeAdapter) EnsureStripeCustomer(ctx context.Context, tenantID, cust
 		return "", setupError("stripe create customer", err)
 	}
 
-	// Persist on the customer row so future calls short-circuit. The
-	// returned id must be the RECORDED one: a card saved on a Stripe
-	// customer Hardcount has not recorded can never be charged. If the write
-	// fails, re-read — a concurrent first-PM action may have recorded its
-	// own customer, and that winner is the one to use; otherwise fail.
+	// Save the ID, and return only a saved one: a card on a Stripe customer
+	// Hardcount does not know can never be charged. If saving fails, another
+	// request may have saved its own first. Use that one, or else fail.
 	if err := a.customerLink.SetStripeCustomerID(ctx, tenantID, customerID, stripeCust.ID); err != nil {
 		if now, rerr := a.customerLink.Get(ctx, tenantID, customerID); rerr == nil && now.StripeCustomerID != "" {
 			return now.StripeCustomerID, nil
@@ -179,11 +151,8 @@ func (a *StripeAdapter) EnsureStripeCustomer(ctx context.Context, tenantID, cust
 	return stripeCust.ID, nil
 }
 
-// CreateSetupCheckoutSession creates a Checkout Session in setup mode so
-// the customer can be redirected to Stripe's hosted UI to enter card
-// details without being charged. Mirrors payment.PortalHandler but for
-// the self-serve /me path — the metadata we attach here is what the
-// setup_intent.succeeded webhook routes back to the right customer.
+// CreateSetupCheckoutSession implements StripeAPI. The webhook finds the
+// customer by metadata.
 func (a *StripeAdapter) CreateSetupCheckoutSession(ctx context.Context, stripeCustomerID, successURL, cancelURL string, metadata map[string]string) (string, string, error) {
 	sc, err := a.client(ctx)
 	if err != nil {
@@ -198,9 +167,9 @@ func (a *StripeAdapter) CreateSetupCheckoutSession(ctx context.Context, stripeCu
 		},
 		SuccessURL: stripe.String(successURL),
 		CancelURL:  stripe.String(cancelURL),
-		// The metadata goes on the SetupIntent too, because Stripe does not
-		// copy it from the session. The setup_intent.succeeded handler makes
-		// the card the default only when it finds hardcount_customer_id there.
+		// Put the metadata on the SetupIntent too, because Stripe does not
+		// copy it there. The webhook makes the card the default only when it
+		// finds hardcount_customer_id on it.
 		SetupIntentData: &stripe.CheckoutSessionCreateSetupIntentDataParams{Metadata: metadata},
 		Metadata:        metadata,
 	})
@@ -210,9 +179,9 @@ func (a *StripeAdapter) CreateSetupCheckoutSession(ctx context.Context, stripeCu
 	return sess.URL, sess.ID, nil
 }
 
-// setupError names the Stripe call that failed. A key Stripe refused is
-// answered as the charge path answers it (stripe_key_unusable, with the fix),
-// not as an unknown error, which the API answered with a 500.
+// setupError returns the error of a failed Stripe call. When Stripe refused
+// the key, it is the one a charge gives (stripe_key_unusable, with what to
+// do), not a 500.
 func setupError(call string, err error) error {
 	if ke := payment.KeyRefusal(err); ke != nil {
 		ke.NotACharge = true
@@ -227,9 +196,8 @@ func (a *StripeAdapter) DetachPaymentMethod(ctx context.Context, stripePaymentMe
 		return err
 	}
 	if _, err := sc.V1PaymentMethods.Detach(ctx, stripePaymentMethodID, nil); err != nil {
-		// Stripe returns 404 for "already detached" / "no such payment
-		// method". Translate to ErrNotFound so callers can decide
-		// whether to treat it as success.
+		// Stripe answers 404 when the card is removed already or unknown.
+		// Return ErrNotFound, and the caller decides.
 		var se *stripe.Error
 		if errors.As(err, &se) && se.HTTPStatusCode == 404 {
 			return errs.ErrNotFound
@@ -239,14 +207,8 @@ func (a *StripeAdapter) DetachPaymentMethod(ctx context.Context, stripePaymentMe
 	return nil
 }
 
-// SetDefaultPaymentMethod points the Stripe Customer's
-// `invoice_settings.default_payment_method` at the given PM. Resolves
-// the Stripe Customer ID via the customerLink — the local PM row was
-// already updated, the Stripe Customer must already exist (the PM
-// couldn't have been attached otherwise). Returns errs.ErrNotFound if
-// the Hardcount customer has no linked Stripe customer (out-of-band data
-// drift); the Service treats that as a soft skip + audit row entry,
-// not a fail, because the local default is still authoritative.
+// SetDefaultPaymentMethod implements StripeAPI. It returns errs.ErrNotFound
+// when the customer has no Stripe ID.
 func (a *StripeAdapter) SetDefaultPaymentMethod(ctx context.Context, tenantID, customerID, stripePaymentMethodID string) error {
 	cust, err := a.customerLink.Get(ctx, tenantID, customerID)
 	if err != nil {

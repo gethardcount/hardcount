@@ -10,36 +10,25 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/money"
 )
 
-// ManualProvider applies a single tenant-configured tax rate (basis points)
-// uniformly across every line item. Deliberately simple: no jurisdiction
-// lookup, no per-product tax codes, no cross-border auto zero-rating.
-// Tenants who need jurisdictional accuracy pick stripe_tax.
+// ManualProvider taxes every line at the one rate the tenant set. It does not
+// look at the product or at where the customer is, and never decides by itself
+// that a sale abroad is free of tax: guessed wrong, that makes wrong invoices.
+// A tenant who needs that uses stripe_tax.
 //
-// Inclusive vs exclusive: honoured via Request.TaxInclusive. In exclusive
-// mode the line amount is net and tax is added on top; in inclusive mode
-// the line amount is gross and tax is carved out so subtotal + tax = gross.
-//
-// Exempt / reverse-charge routing lives one layer up: Calculate honours
-// req.CustomerStatus and returns a zeroed Result with the appropriate flag
-// set, so the invoice PDF renders the right legend regardless of provider.
-//
-// References for the flat-rate shape: Stripe's legacy tax_rates object,
-// Lago's integration-agnostic tax model, Chargebee's manual tax rules. All
-// three concluded that the only safe manual behaviour is "apply what the
-// tenant configured" — inferring cross-border zero-rating silently
-// produces wrong invoices under OSS/OIDAR and in most US sales-tax regimes.
+// An exempt or reverse-charge customer pays no tax, and the result says which,
+// so the invoice prints the right notice.
 type ManualProvider struct {
 	rate    float64 // Percent rate (4-decimal precision). ADR-042/043.
 	ratePPM int64   // Same rate scaled to parts-per-million (1 ppm = 0.0001%) for integer math without precision loss.
 	taxName string
 }
 
-// NewManualProvider returns a provider that applies rate uniformly.
-// rate is in percent (4-decimal precision; e.g. 8.875 for NYC).
-// taxName is the label shown on the invoice tax row ("VAT", "Sales Tax", …).
-// ADR-042/043: switched from integer basis-points to NUMERIC(7,4) percent.
-// The provider stores BOTH the float (for ResultLine.TaxRate display) and
-// the integer ppm scaling (for line-tax math without float drift).
+// NewManualProvider returns a provider with this rate, in percent with up to 4
+// decimals, such as 8.875 (ADR-042, ADR-043). taxName is the name on the
+// invoice's tax row, such as "VAT".
+//
+// It keeps the rate twice: as given, to show, and as a whole number of
+// millionths, to calculate without rounding errors.
 func NewManualProvider(rate float64, taxName string) *ManualProvider {
 	if rate < 0 {
 		rate = 0
@@ -61,18 +50,10 @@ func (m *ManualProvider) Calculate(_ context.Context, req Request) (*Result, err
 		return exemptResult("manual", req, true, ""), nil
 	}
 
-	// A negative line amount is out of contract, and the failure it used to
-	// produce was silent: the per-line base is clamped at zero, so the clamped
-	// line's share drops out of the apportionment while the invoice-level total
-	// still counts it. The residual then exceeds the one-cent-per-line the
-	// largest-remainder loop can move, and the result is line taxes that miss
-	// the total by an arbitrary amount AND a negative tax line — e.g. lines of
-	// +100.00 and −30.00 at 20% return a 14.00 total against line taxes of
-	// [19.99, −0.01].
-	//
-	// billing.taxRequestLines refuses such a line before any provider is
-	// asked. This guard is for any caller that reaches a provider directly:
-	// it turns the silent wrong invoice into an error.
+	// Refuse a line below zero. The split over the lines treats it as zero and
+	// the total does not, so the line taxes would not add up to the total.
+	// billing.taxRequestLines refuses one before this; the check is for other
+	// callers.
 	for i, li := range req.LineItems {
 		if li.AmountCents < 0 {
 			return nil, fmt.Errorf("tax: line %d (%q) has a negative amount (%d) — tax providers must be given net non-negative lines", i, li.Ref, li.AmountCents)
@@ -87,11 +68,10 @@ func (m *ManualProvider) Calculate(_ context.Context, req Request) (*Result, err
 		return &Result{Provider: "manual", Lines: lines}, nil
 	}
 
-	// Amounts are int64 cents. Every product below (amount × rate in ppm) is
-	// worked out in 128 bits by money.MulDiv*, so a tax is exact for any line
-	// amount. The rate is 0 to 100% (tenant settings), so a tax or net never
-	// exceeds its base; only the lines' sum can be too large, and that is an
-	// error, never a wrapped number.
+	// Amounts are int64 cents, and each amount × rate is worked out in 128
+	// bits (money.MulDiv*), so it is exact. The rate is at most 100%, so no
+	// tax is more than its amount. Only the sum of the lines can be too large,
+	// and that is an error.
 	if m.ratePPM > 1_000_000 {
 		return nil, fmt.Errorf("tax: manual rate %g%% is over 100%%", m.rate)
 	}
@@ -111,12 +91,12 @@ func (m *ManualProvider) Calculate(_ context.Context, req Request) (*Result, err
 	return m.calculateExclusive(req, lines, amounts, subtotal)
 }
 
-// errTaxOverflow is a product the 128-bit math cannot fit back into int64.
-// The checks above make it unreachable; it is returned, not ignored, so a
-// change that breaks them fails loudly.
+// errTaxOverflow means a tax does not fit in int64. The checks above make that
+// impossible. It is returned all the same, so a change that breaks them gives
+// an error and not a wrong tax.
 var errTaxOverflow = fmt.Errorf("tax: an amount does not fit int64 cents: %w", domain.ErrAmountOverflow)
 
-// calculateExclusive: line amounts are net; tax is added on top.
+// calculateExclusive adds tax on top of the line amounts.
 func (m *ManualProvider) calculateExclusive(req Request, lines []ResultLine, amounts []int64, subtotal int64) (*Result, error) {
 	if subtotal == 0 {
 		for i, li := range req.LineItems {
@@ -125,17 +105,15 @@ func (m *ManualProvider) calculateExclusive(req Request, lines []ResultLine, amo
 		return &Result{Provider: "manual", Lines: lines}, nil
 	}
 
-	// Integer math via parts-per-million (1 ppm = 0.0001%). 8.875%
-	// = 88750 ppm; tax = base × ppm / 1_000_000. Preserves 4-decimal
-	// precision without float drift.
+	// Calculate in millionths: 8.875% is 88,750, and tax = amount × rate ÷
+	// 1,000,000.
 	totalTax, ok := money.MulDivRoundHalfToEven(subtotal, m.ratePPM, 1_000_000)
 	if !ok {
 		return nil, errTaxOverflow
 	}
 
-	// The exact (unrounded) line tax is amount × ppm / 1_000_000; we hand
-	// those exact shares to largest-remainder apportionment so the rounded
-	// line taxes sum to totalTax.
+	// Split the total over the lines by their exact shares, so the rounded
+	// line taxes add up to it.
 	lineTaxes, ok := distributeLargestRemainder(totalTax, amounts, m.ratePPM, 1_000_000)
 	if !ok {
 		return nil, errTaxOverflow
@@ -154,9 +132,9 @@ func (m *ManualProvider) calculateExclusive(req Request, lines []ResultLine, amo
 	return m.wrap(totalTax, lines), nil
 }
 
-// calculateInclusive: line amounts are gross (tax-inclusive). A line's tax
-// is its share of the invoice's tax and its net is the rest of its amount,
-// so the nets and the tax add up to the amounts.
+// calculateInclusive takes the tax out of line amounts that include it. A
+// line's net is its amount less its tax, so nets and tax add up to the
+// amounts.
 func (m *ManualProvider) calculateInclusive(req Request, lines []ResultLine, amounts []int64, subtotal int64) (*Result, error) {
 	if subtotal == 0 {
 		for i, li := range req.LineItems {
@@ -165,8 +143,7 @@ func (m *ManualProvider) calculateInclusive(req Request, lines []ResultLine, amo
 		return &Result{Provider: "manual", Lines: lines}, nil
 	}
 
-	// Inclusive math: gross = net × (1 + rate). With rate in ppm
-	// scaled to 1_000_000-base, denom = 1_000_000 + ratePPM.
+	// amount = net × (1 + rate), so net = amount ÷ (1 + rate), in millionths.
 	denom := 1_000_000 + m.ratePPM
 	taxableNet, ok := money.MulDivRoundHalfToEven(subtotal, 1_000_000, denom)
 	if !ok {
@@ -174,10 +151,8 @@ func (m *ManualProvider) calculateInclusive(req Request, lines []ResultLine, amo
 	}
 	totalTax := subtotal - taxableNet
 
-	// Exact per-line inclusive tax is amount × ratePPM / denom; feed those
-	// exact shares to largest-remainder apportionment so rounded line taxes sum
-	// to totalTax. A share is at most half its amount and a line's tax is its
-	// share rounded up or down, so no line's tax exceeds its amount.
+	// Split the total over the lines by their exact shares, so the rounded
+	// line taxes add up to it. No line's tax is more than its amount.
 	lineTaxes, ok := distributeLargestRemainder(totalTax, amounts, m.ratePPM, denom)
 	if !ok {
 		return nil, errTaxOverflow
@@ -211,21 +186,14 @@ func (m *ManualProvider) wrap(totalTax int64, lines []ResultLine) *Result {
 	}
 }
 
-// distributeLargestRemainder allocates total across len(bases) lines using the
-// largest-remainder (a.k.a. minimum-distortion) method. Each line's exact share
-// is bases[i]×mul/den (worked out in 128 bits); it receives the share's floor,
-// then the leftover cents (total − Σfloor) are handed out one at a time to the
-// lines with the largest fractional remainders, ties broken by lowest index.
-// ok is false when a share does not fit int64.
+// distributeLargestRemainder splits total over the lines, so that the parts
+// add up to it exactly. Each line gets its share, bases[i]×mul/den, rounded
+// down. The cents left over go one each to the lines that lost the most by
+// rounding, the first of two equal ones first.
 //
-// total is the sum of the exact shares rounded to a whole cent, up or down
-// (both callers' totals are), so the leftover is between 0 and len(bases).
-//
-// This is the residual-distribution rule every reference indirect-tax engine
-// converges on (Sovos: "split among the lines that have the highest remainder…
-// added to the first line" on ties; Avalara / Dynamics 365: "the line that
-// results in the minimum percentage change"). It guarantees Σ(line tax) == total
-// while never docking a larger-base line below a smaller-base one.
+// total must be the sum of the exact shares rounded to a whole cent, so no
+// more cents are left over than there are lines. ok is false when a share does
+// not fit in int64.
 func distributeLargestRemainder(total int64, bases []int64, mul, den int64) ([]int64, bool) {
 	out := make([]int64, len(bases))
 	if len(bases) == 0 || den <= 0 {
@@ -266,9 +234,8 @@ func (*ManualProvider) Commit(_ context.Context, _, _ string) (CommitResult, err
 	return CommitResult{}, nil
 }
 
-// Reverse is a no-op — manual providers have no upstream tax_transaction
-// to reverse. The credit note flow treats an empty ReversalResult.
-// TransactionID as "nothing to record" and proceeds.
+// Reverse does nothing: no tax was recorded outside Hardcount. The empty
+// result says there is nothing to save.
 func (*ManualProvider) Reverse(_ context.Context, _ ReversalRequest) (*ReversalResult, error) {
 	return &ReversalResult{}, nil
 }

@@ -22,8 +22,8 @@ import (
 
 const maxWebhookBodySize = 65536 // 64KB
 
-// EndpointResolver is the narrow surface the webhook handler needs from
-// tenantstripe.Service. Exists so the handler can be tested without a DB.
+// EndpointResolver finds the tenant and the signing secret of a webhook
+// endpoint. *tenantstripe.Service implements it.
 type EndpointResolver interface {
 	LookupEndpoint(ctx context.Context, endpointID string) (tenantstripe.EndpointLookup, error)
 }
@@ -33,14 +33,10 @@ type Handler struct {
 	endpoints EndpointResolver
 }
 
-// NewHandler wires the Stripe webhook receiver. Credentials (signing secret,
-// tenant id, livemode) are resolved per request via the endpoint id embedded
-// in the URL path — there is no operator-level secret: each tenant registers
-// their own webhook endpoint in their own Stripe dashboard pointing at
-// /v1/webhooks/stripe/{endpoint_id}, where endpoint_id is the
-// stripe_provider_credentials.id (hc_spc_XXX) Hardcount handed them when they
-// connected. Moving secrets off env vars is the whole point of the per-
-// tenant model (see migration 0032).
+// NewHandler returns the handler of Stripe's webhooks. Each tenant adds
+// /v1/webhooks/stripe/{endpoint_id} to their own Stripe account, and the ID in
+// it (hc_spc_…) says whose event it is and which secret signed it. No one
+// secret works for the whole server.
 func NewHandler(stripe *Stripe, endpoints EndpointResolver) *Handler {
 	return &Handler{
 		stripe:    stripe,
@@ -61,14 +57,14 @@ func (h *Handler) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Look up the tenant-owned endpoint BEFORE reading the body — a bogus URL
-	// shouldn't even buffer the payload.
+	// Find the endpoint before reading the body, so a made-up URL costs
+	// little.
 	lookup, err := h.endpoints.LookupEndpoint(r.Context(), endpointID)
 	if err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
-			// Tenant disconnected / never registered the webhook, or someone
-			// is probing random endpoint ids. 404 either way — don't leak
-			// the distinction.
+			// The tenant has disconnected, has saved no webhook secret, or the
+			// ID is made up. The answer is the same, so it tells a stranger
+			// nothing.
 			respond.NotFound(w, r, "webhook_endpoint")
 			return
 		}
@@ -78,14 +74,9 @@ func (h *Handler) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Read ONE byte beyond the cap so an oversized body is DETECTED, not
-	// silently truncated. Pre-fix a >64KB event was truncated at the limit,
-	// the HMAC then failed over the truncated bytes, and the request died as a
-	// misleading "invalid signature" 400 — after ~3 days of Stripe retries the
-	// event was permanently lost with nothing in the logs pointing at size.
-	// A 413 + ERROR names the real problem (an event shape larger than the
-	// cap) so the operator raises maxWebhookBodySize instead of chasing a
-	// phantom signing-secret issue.
+	// Read one byte more than allowed, to notice a body that is too large. Cut
+	// off at the limit, it would fail the signature check, and the operator
+	// would look for a wrong secret while Stripe gives up on the event.
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxWebhookBodySize+1))
 	if err != nil {
 		respond.BadRequest(w, r, "failed to read body")
@@ -102,12 +93,9 @@ func (h *Handler) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Signature check is stripe-go's own (webhook.ValidatePayload, 5-minute
-	// DefaultTolerance). Its tolerance is ONE-SIDED: only signatures OLDER than
-	// the window are rejected. The hand-rolled check this replaced was
-	// two-sided, so a host clock running >5 min behind Stripe rejected every
-	// delivery — a silent total inbound blackout (Stripe retries ≤3 days, then
-	// drops). Stripe's reference semantics are the contract.
+	// Use Stripe's own check. It refuses a signature more than 5 minutes old,
+	// and accepts one from the future: a server clock that runs behind must
+	// not refuse every event.
 	sigHeader := r.Header.Get("Stripe-Signature")
 	if err := webhook.ValidatePayload(body, sigHeader, lookup.WebhookSecret); err != nil {
 		slog.WarnContext(r.Context(), "stripe webhook signature verification failed",
@@ -119,9 +107,9 @@ func (h *Handler) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only a snapshot event carries the object this endpoint reads. A thin
-	// event (top-level object "v2.core.event") is refused, so Stripe shows the
-	// deliveries failing, where the operator looks.
+	// Accept only an event that has the object itself in it. A thin event
+	// (object "v2.core.event") has not, and refusing it shows the operator
+	// failed deliveries in Stripe.
 	var head struct {
 		ID     string `json:"id"`
 		Object string `json:"object"`
@@ -167,13 +155,14 @@ func (h *Handler) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 		respond.BadRequest(w, r, "tenant mismatch")
 		return
 	case errors.Is(err, errEventNotHardcount):
-		// The tenant's own Stripe object at the same endpoint: acknowledge.
+		// Something of the tenant's own, not Hardcount's: accept it and do
+		// nothing.
 		respond.JSON(w, http.StatusOK, map[string]string{"status": "skipped", "reason": "no hardcount metadata"})
 		return
 	}
 
-	// Stage ctx with the endpoint's tenant + livemode before handing off —
-	// adapter DB writes read ctx tenant/livemode to satisfy RLS policies.
+	// Put the endpoint's tenant and mode on ctx. Row-level security needs them
+	// for every write below.
 	ctx := auth.WithTenantID(r.Context(), lookup.TenantID)
 	ctx = postgres.WithLivemode(ctx, lookup.Livemode)
 
@@ -184,15 +173,10 @@ func (h *Handler) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 			"tenant_id", lookup.TenantID,
 			"error", err,
 		)
-		// A returned error is transient by construction: HandleWebhook
-		// already ack's (returns nil) any event it can't ever process —
-		// e.g. one referencing an invoice not in our DB — after recording
-		// it for audit. So the only errors that reach here are retryable
-		// (DB write failure, contention, downstream timeout), and crucially
-		// NO dedup row was persisted for them. Respond 5xx so Stripe
-		// redelivers and the handler re-runs; returning 200 here would let
-		// a transient blip silently drop the event forever. Don't echo the
-		// raw error to Stripe (may leak internal details).
+		// Answer 500, so Stripe sends the event again. HandleWebhook returns
+		// an error only when trying again can help, and has then not marked
+		// the event as seen. Answering 200 would lose it. Do not send Stripe
+		// the error's text, which may hold internals.
 		respond.InternalError(w, r)
 		return
 	}
@@ -209,24 +193,20 @@ var (
 	errEventNotHardcount = errors.New("no hardcount metadata")
 )
 
-// parseStripeEvent reads a Stripe event body for the account that received
-// it: the tenant and mode of the webhook endpoint, or of the credentials the
-// restore catch-up listed it with. Both paths run these guards, so an event
-// from a Stripe account that several tenants share goes to the same tenant
-// either way. The errors:
-//   - errEventUnreadable: the body is not JSON.
-//   - errEventModeMismatch: the body's livemode is not the account's. The
-//     account's mode is authoritative: its key or signing secret is
-//     mode-specific, so a body for the other mode was not meant for it.
-//   - errEventOtherTenant: hardcount_tenant_id names another tenant, returned
-//     as metaTenant. Someone pointed a Stripe account at the wrong endpoint,
-//     and writing the event into this tenant's rows would cross tenants.
-//   - errEventNotHardcount: no hardcount_tenant_id, and the type is not one
-//     the account is authoritative for (endpointAuthoritativeEvent). It is
-//     the tenant's own Stripe object, not Hardcount's.
+// parseStripeEvent reads a Stripe event for the account it came to. The
+// webhook and the restore catch-up both use it, so an event goes to the same
+// tenant either way, also when several tenants share a Stripe account. It
+// returns:
 //
-// The returned event carries its StripeEventID even with an error, for the
-// log line.
+//   - errEventUnreadable: the body is not JSON;
+//   - errEventModeMismatch: the event is of the other mode, so it was not
+//     meant for this account's key or secret;
+//   - errEventOtherTenant: hardcount_tenant_id names another tenant, which is
+//     returned as metaTenant. The Stripe account sends to the wrong endpoint;
+//   - errEventNotHardcount: no hardcount_tenant_id, on a type that needs one
+//     (endpointAuthoritativeEvent). It is the tenant's own.
+//
+// StripeEventID is set even with an error, for the log.
 func parseStripeEvent(body []byte, tenantID string, livemode bool) (event domain.StripeWebhookEvent, metaTenant string, err error) {
 	var raw struct {
 		ID       string `json:"id"`
@@ -304,35 +284,30 @@ func parseStripeEvent(body []byte, tenantID string, livemode bool) (event domain
 	}, metaTenant, nil
 }
 
-// endpointAuthoritativeEvent reports whether an event type is processed
-// without hardcount_tenant_id in its metadata, with the endpoint's tenant.
-// The handler then decides by what the object names whether it is Hardcount's.
-// A payment_intent.* event still needs the metadata, so a tenant's own charges
-// on the same Stripe account are not taken in.
+// endpointAuthoritativeEvent reports whether events of this type are accepted
+// without hardcount_tenant_id, for the endpoint's tenant. The handler then
+// sees from what the event names whether it is about something of Hardcount's.
+//
+// A payment_intent event always needs the ID, or the tenant's other charges on
+// the same Stripe account would be taken in.
 func endpointAuthoritativeEvent(eventType string) bool {
 	switch eventType {
 	case "setup_intent.succeeded", "setup_intent.setup_failed":
-		// A SetupIntent made outside Hardcount has no Hardcount metadata, but
-		// it can save a card on a Hardcount customer's Stripe customer. The
-		// handler finds that customer, and acknowledges a card of anyone else.
+		// A SetupIntent made outside Hardcount has no such ID, and can still
+		// save a card on a Stripe customer that Hardcount knows. The handler
+		// looks for that customer, and does nothing for anyone else.
 		// setup_failed is only logged.
 		return true
 	case "refund.created", "charge.refund.updated", "refund.updated", "refund.failed":
-		// A Refund carries its own metadata, not the PaymentIntent's, so it
-		// never has hardcount_tenant_id: Hardcount's own refunds carry only
-		// hardcount_cn_id (since the ADR-063 amendment), and a refund made in
-		// the Stripe dashboard carries none. Without admitting them here they
-		// would be skipped. The endpoint tenant is authoritative (per-tenant
-		// secret + HMAC); the handler matches the refund to a credit note by
-		// its id, or to the invoice its PaymentIntent paid (ADR-134), and
-		// acknowledges a refund of a payment no Hardcount invoice holds.
+		// A refund never has the ID: it does not take the payment's metadata.
+		// Hardcount's own have hardcount_cn_id, and one made in Stripe has
+		// nothing. The handler finds the credit note by the refund's ID, or
+		// the invoice by the payment (ADR-134), and does nothing when neither
+		// is Hardcount's.
 		return true
 	case "charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed":
-		// A Dispute carries its own metadata, not the PaymentIntent's, so a
-		// dispute on a Hardcount charge arrives without hardcount_tenant_id (#979).
-		// The endpoint tenant is authoritative; the handler matches the
-		// dispute to a Hardcount invoice by the disputed PaymentIntent and acks
-		// one that no Hardcount invoice holds.
+		// A dispute never has the ID either. The handler finds the invoice by
+		// the disputed payment, and does nothing when it is not Hardcount's.
 		return true
 	default:
 		return false

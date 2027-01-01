@@ -20,23 +20,25 @@ import (
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 )
 
-// The restore catch-up (ADR-135). A database restored from a backup holds
-// none of what Stripe did after the backup. Before Hardcount serves it
-// again, `hardcount restore catch-up` closes Hardcount's open payment pages
-// at Stripe, then reads every Stripe event since the backup and applies it
-// through HandleWebhook, the code that applies a webhook delivery.
-// HandleWebhook's dedup makes a rerun safe.
+// This file is the restore catch-up (ADR-135). A restored database lacks what
+// Stripe did after the backup. Before Hardcount runs on it again, `hardcount
+// restore catch-up`:
 //
-// Some events HandleWebhook cannot apply, or would apply wrongly on a
-// restored database. The catch-up lists them for the operator instead, and
-// records them only once the operator acknowledges them:
-//   - a payment whose invoice the restore lost or left as a draft, with the
-//     refund, dispute and card events of that payment and its customer;
-//   - a refund Hardcount made whose credit note the restore lost, and a
-//     refund made in Stripe on an invoice reported to Stripe Tax, whose tax
-//     the old server may already have reversed;
-//   - a card event of a customer the restore lost, and any event whose
-//     handler fails.
+//   1. closes Hardcount's open payment pages at Stripe;
+//   2. reads every Stripe event since the backup and applies it with
+//      HandleWebhook. Running it again is safe, because HandleWebhook
+//      skips an event it has seen.
+//
+// Some events cannot be applied, or would do harm on a restored database. They
+// are listed for the operator, and recorded once the operator says they are
+// handled:
+//
+//   - a payment whose invoice is lost or is a draft again, with the refunds,
+//     disputes and card events of that payment and its customer;
+//   - a refund Hardcount made whose credit note is lost;
+//   - a refund made in Stripe on an invoice reported to Stripe Tax, because
+//     its tax may have been reversed before the restore;
+//   - a card event of a customer who is lost, and any event that fails.
 
 // catchUpEventTypes are the event types processEvent handles
 // (TestCatchUpEventTypesMatchProcessEvent), in the order the catch-up
@@ -86,9 +88,8 @@ type CatchUp struct {
 	refunds   RestoreRefunds
 }
 
-// NewCatchUp wires the catch-up to the adapter whose HandleWebhook applies
-// the events, the clients that read Stripe, the account list, and the two
-// lookups that decide what to list instead of applying.
+// NewCatchUp returns a catch-up. s applies the events, clients reads Stripe,
+// and customers and refunds decide what to list instead.
 func NewCatchUp(s *Stripe, clients *StripeClients, accounts RestoreAccounts, customers RestoreCustomers, refunds RestoreRefunds) *CatchUp {
 	return &CatchUp{stripe: s, clients: clients, accounts: accounts, customers: customers, refunds: refunds}
 }
@@ -546,8 +547,8 @@ func (c *CatchUp) applyEvent(ctx context.Context, acct tenantstripe.Account, ev 
 	return nil
 }
 
-// hold counts an event held with a listed payment or refund, and records
-// it once that is acknowledged.
+// hold counts an event that belongs to a listed payment or refund, and records
+// it once the operator has handled that one.
 func (c *CatchUp) hold(ctx context.Context, acct tenantstripe.Account, event domain.StripeWebhookEvent, seen bool, count *int, acknowledged bool, res *AccountCatchUp) error {
 	*count++
 	res.Held++

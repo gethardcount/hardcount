@@ -7,13 +7,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// PaymentSetupStore persists Stripe customer/payment method data.
+// PaymentSetupStore keeps the Stripe ID and the default card of a customer.
 type PaymentSetupStore interface {
-	// UpsertPaymentSetupAudited stores the customer's Stripe customer id, and
-	// runs the caller-supplied audit emission on
-	// the same tx as the persisted mapping write (ADR-090) — used by the
-	// checkout.session.completed flip so the webhook's only durable
-	// mutation carries its evidence atomically.
+	// UpsertPaymentSetupAudited saves the customer's Stripe ID and runs emit
+	// in the same transaction, for the audit row (ADR-090).
 	UpsertPaymentSetupAudited(ctx context.Context, tenantID string, ps domain.CustomerPaymentSetup, emit func(tx *sql.Tx) error) (domain.CustomerPaymentSetup, error)
 	GetPaymentSetup(ctx context.Context, tenantID, customerID string) (domain.CustomerPaymentSetup, error)
 }

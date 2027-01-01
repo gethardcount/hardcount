@@ -15,37 +15,29 @@ import (
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 )
 
-// stripeHTTPClient bounds every Stripe API call at 30s. stripe-go's default
-// http.Client allows 80s per request (defaultHTTPTimeout), and the background
-// workers (payment reconciler, tax retrier) run on the long-lived process
-// context with no request deadline of their own, so each stalled Stripe or
-// network call would hold the scheduler's leader lease and a DB connection
-// for up to 80s. One shared client with a shorter bound covers every caller.
+// stripeHTTPClient limits every request to Stripe to 30 seconds. The library's
+// default is 80. Background jobs have no limit of their own, and a slow
+// request would hold the scheduler's lease and a database connection all that
+// time.
 var stripeHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
-// StripeCredentials resolves decrypted Stripe secrets for a (tenant, mode).
-// Implemented by *tenantstripe.Service — payment depends only on this
-// narrow interface so the credential store can evolve independently.
+// StripeCredentials reads a tenant's Stripe keys for a mode, decrypted.
+// *tenantstripe.Service implements it.
 type StripeCredentials interface {
 	GetPlaintext(ctx context.Context, tenantID string, livemode bool) (tenantstripe.PlaintextSecrets, error)
 }
 
-// StripeClients builds per-tenant *stripe.Client instances on demand. Each
-// tenant brings their own Stripe keys (stored encrypted via tenantstripe);
-// this resolver looks them up and constructs a client with the right secret.
+// StripeClients makes Stripe clients with each tenant's own keys.
 //
 // Resolve and ResolveCtx return (nil, nil) only when the tenant has not
-// connected Stripe for the mode; callers surface that as
-// ErrStripeNotConfigured or errs.StripeNotConnected(). Any other miss is an
-// error.
+// connected Stripe for the mode. Callers turn that into ErrStripeNotConfigured
+// or errs.StripeNotConnected(). Any other failure is an error.
 type StripeClients struct {
 	fetcher StripeCredentials
 	http    *http.Client // nil: stripeHTTPClient
 }
 
-// NewStripeClients wires the per-tenant resolver. fetcher=nil returns nil so
-// boot code can gate Stripe-dependent components on a single `if clients
-// != nil` check, matching the ergonomics of the previous env-var version.
+// NewStripeClients returns a StripeClients, or nil when fetcher is nil.
 func NewStripeClients(fetcher StripeCredentials) *StripeClients {
 	if fetcher == nil {
 		return nil
@@ -53,10 +45,8 @@ func NewStripeClients(fetcher StripeCredentials) *StripeClients {
 	return &StripeClients{fetcher: fetcher}
 }
 
-// NewStripeClientsWithHTTPClient is NewStripeClients sending every Stripe
-// request through hc instead of the shared 30-second client. Tests outside
-// this package use it to answer as Stripe would, so the real client decodes
-// and classifies the reply.
+// NewStripeClientsWithHTTPClient is NewStripeClients with another HTTP client.
+// Tests in other packages use it to answer as Stripe would.
 func NewStripeClientsWithHTTPClient(fetcher StripeCredentials, hc *http.Client) *StripeClients {
 	c := NewStripeClients(fetcher)
 	if c != nil {
@@ -65,12 +55,11 @@ func NewStripeClientsWithHTTPClient(fetcher StripeCredentials, hc *http.Client) 
 	return c
 }
 
-// errNoTenant is a lookup asked for with no tenant ID: a bug at the caller.
+// errNoTenant means the caller gave no tenant ID, which is a bug.
 var errNoTenant = errors.New("stripe credentials: no tenant ID")
 
-// Resolve returns the Stripe client for an explicit (tenant, mode). It
-// returns (nil, nil) when Stripe is not wired or the tenant has not connected
-// it for the mode, and an error when the credentials could not be read.
+// Resolve returns the Stripe client for a tenant and mode, and (nil, nil) when
+// the tenant has not connected Stripe for the mode.
 func (c *StripeClients) Resolve(ctx context.Context, tenantID string, livemode bool) (*stripe.Client, error) {
 	if c == nil {
 		return nil, nil
@@ -107,18 +96,13 @@ func (c *StripeClients) ResolveCtx(ctx context.Context) (*stripe.Client, error) 
 	return c.Resolve(ctx, auth.TenantID(ctx), livemode)
 }
 
-// Has returns true iff a credential fetcher is wired. Used at server
-// startup to gate Stripe-dependent components. A true return does NOT mean
-// any specific tenant has credentials connected — only that the system CAN
-// resolve per-tenant keys when asked.
+// Has reports whether keys can be looked up at all. It says nothing about any
+// one tenant; HasFor does.
 func (c *StripeClients) Has() bool {
 	return c != nil && c.fetcher != nil
 }
 
-// HasFor reports whether this tenant has Stripe credentials stored for the
-// mode. Distinct from Has(): Has() reflects "the system can look up keys";
-// HasFor reflects "this specific tenant has connected." It returns an error
-// when the credentials could not be read.
+// HasFor reports whether this tenant has saved a Stripe key for the mode.
 func (c *StripeClients) HasFor(ctx context.Context, tenantID string, livemode bool) (bool, error) {
 	sc, err := c.Resolve(ctx, tenantID, livemode)
 	if err != nil {
@@ -127,10 +111,10 @@ func (c *StripeClients) HasFor(ctx context.Context, tenantID string, livemode bo
 	return sc != nil, nil
 }
 
-// KeyStateFor reports whether this tenant's stored key for the mode can take a
-// card, so a page, a notice or an email offers card payment only when it can.
-// The collect sweep reads HasFor instead: it still sends a charge on a refused
-// key, because a charge that goes through is what clears the refusal.
+// KeyStateFor reports whether this tenant's key can take a card, so that a
+// page or an email offers card payment only when it works. The automatic
+// charge asks HasFor instead: it still tries with a refused key, because a
+// charge that goes through is what clears the refusal.
 func (c *StripeClients) KeyStateFor(ctx context.Context, tenantID string, livemode bool) (domain.StripeKeyState, error) {
 	if c == nil {
 		return domain.StripeKeyNone, nil
