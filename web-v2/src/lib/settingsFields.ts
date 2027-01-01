@@ -1,8 +1,6 @@
-// Which Settings tab holds each saved field, in the order the fields appear.
-// Save Changes validates every tab, but only the open tab is rendered, so an
-// invalid field on another tab used to make Save do nothing with no message.
-// firstInvalidSettingsField finds the field to show: its tab, its label and
-// the reason, so the page can switch tabs and say what to fix.
+// The tab of each field of the settings, in the order of the page. Save checks
+// all tabs, but only one is open. With this the page can open the right tab and
+// say what to fix.
 
 export type SettingsFormTab = 'general' | 'invoicing' | 'tax'
 
@@ -49,10 +47,9 @@ export interface InvalidSettingsField {
   message: string
 }
 
-// firstInvalidSettingsField returns the first field with an error, in page
-// order, or null. A field with an error that is not in the list (a future
-// field nobody mapped) is still returned, on the General tab, so Save is
-// never silent.
+// firstInvalidSettingsField returns the first field with an error, or null. A
+// field that is missing in the list is returned too, for the General tab, so
+// that Save always says something.
 export function firstInvalidSettingsField(
   errors: Partial<Record<string, { message?: unknown } | undefined>>,
 ): InvalidSettingsField | null {
@@ -69,11 +66,10 @@ function messageOf(e: { message?: unknown }): string {
   return typeof e.message === 'string' && e.message.trim() ? e.message : 'Check this value.'
 }
 
-// changedSettings returns the fields whose edited value differs from the
-// saved one, the value the form loaded. A Settings save sends only these. The
-// server keeps every field the body leaves out, so a save made from a page
-// opened earlier cannot put back an older value of a field that someone else
-// saved since. A field with no saved value counts as changed.
+// changedSettings returns the fields that differ from what the form loaded.
+// Save sends only these, and the server keeps the others. So an old page never
+// puts back a value that someone else has changed. A field without a loaded
+// value counts as changed.
 export function changedSettings<T extends object>(saved: Partial<T> | undefined, edited: T): Partial<T> {
   const changed: Partial<T> = {}
   for (const key of Object.keys(edited) as (keyof T)[]) {
@@ -82,7 +78,7 @@ export function changedSettings<T extends object>(saved: Partial<T> | undefined,
   return changed
 }
 
-// invalidSettingsToast is the message for a Save that cannot go through.
+// invalidSettingsToast is the message for a Save that did not go through.
 export function invalidSettingsToast(f: InvalidSettingsField): { title: string; description: string } {
   const msg = /[.!?]$/.test(f.message) ? f.message : f.message + '.'
   return {

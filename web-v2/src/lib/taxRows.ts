@@ -1,9 +1,9 @@
 import { formatTaxRate, type LineItem } from './api'
 
-// taxRowsByPlaceAndRate sums the lines' tax into one row per place and rate,
-// in line order, as the PDF does (aggregateTaxByJurisdiction in
-// internal/invoice/pdf.go). Two rates in one place are two rows. A line with
-// negative tax counts, so the rows add up to the invoice's tax.
+// taxRowsByPlaceAndRate adds up the tax of the lines, with a row for each place
+// and rate, in the order of the lines. The PDF does the same
+// (aggregateTaxByJurisdiction in internal/invoice/pdf.go). Negative tax counts
+// too, so that the rows add up to the invoice's tax.
 export function taxRowsByPlaceAndRate(
   items: Pick<LineItem, 'tax_jurisdiction' | 'tax_rate' | 'tax_amount_cents'>[],
 ): { label: string; amount: number }[] {

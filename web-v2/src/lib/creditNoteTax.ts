@@ -1,5 +1,4 @@
-// The sub-fact under a credit note on the invoice page: the note's tax and
-// how it reaches Stripe Tax (ADR-143).
+// The line about tax under a credit note on the invoice page (ADR-143).
 import { formatCents } from './money'
 
 export interface TaxNote {
@@ -9,12 +8,11 @@ export interface TaxNote {
   tax_reversal_error?: string
 }
 
-// taxReversalText says the note's tax and whether Stripe Tax has recorded
-// it: the reversal's id is stored when Stripe records it. A flat refund also
-// says that Stripe works out its own split, which can differ only when the
-// invoice carries tax (invoiceTaxed). A note still waiting for its reversal
-// adds why the last try failed, when one did. A note that owes no reversal
-// shows its tax alone, or nothing when it has none.
+// taxReversalText says how much tax the note has, and whether Stripe Tax has
+// recorded it. If not, it says why the last try failed. For a 'flat' note of an
+// invoice with tax, it adds that Stripe splits the amount in its own way. A
+// note that Stripe does not need to hear about shows only its tax, or nothing
+// if it has none.
 export function taxReversalText(cn: TaxNote, currency: string, invoiceTaxed: boolean): string | null {
   const text = reversalText(cn, currency, invoiceTaxed)
   if (text && !cn.tax_transaction_id && cn.tax_reversal_error) {

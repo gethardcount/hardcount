@@ -1,11 +1,9 @@
-// Stripe-canonical tax_id_type codes. Source of truth:
+// Stripe's codes for the kinds of tax IDs:
 // https://stripe.com/docs/api/customer_tax_ids/object#tax_id_object-type
 //
-// Hardcount stores `tax_id_type` in this exact form (the backend's
-// NormalizeTaxIDType folds legacy Hardcount shorthand — gstin/vat/abn — to the
-// canonical Stripe code on write). The dashboard always writes canonical;
-// legacy values read back from older rows are pinned at the top of the
-// dropdown with a "Legacy" annotation so existing data isn't lost.
+// Hardcount saves these codes. The server turns the old short ones (gstin, vat,
+// abn) into them when it saves (NormalizeTaxIDType). An old row can still have
+// one, so the list then shows it at the top as "Legacy".
 
 export interface TaxIdTypeOption {
   value: string
@@ -67,9 +65,8 @@ export const STRIPE_TAX_ID_TYPES: ReadonlyArray<TaxIdTypeOption> = [
   { value: 'za_vat', label: 'South Africa VAT', country: 'ZA' },
 ] as const
 
-// Hint text printed under the tax-ID input for the codes Hardcount knows how to
-// format-validate. Other codes pass through silently — Stripe / downstream
-// tax engines apply any format rules.
+// Examples for the kinds whose form Hardcount checks. For the others, Stripe
+// checks it.
 export const TAX_ID_HINTS: Record<string, string> = {
   in_gst: 'e.g. 27AAEPM1234C1Z5 (15-char India GSTIN)',
   eu_vat: 'e.g. DE123456789 — 2-letter country code, then letters or digits',
@@ -80,11 +77,9 @@ export const TAX_ID_HINTS: Record<string, string> = {
 
 const CANONICAL_VALUES = new Set<string>(STRIPE_TAX_ID_TYPES.map(t => t.value))
 
-// Builds the option list for the tax_id_type dropdown. If `currentValue` is a
-// non-canonical legacy code (e.g. "gstin" left over from a row written before
-// the Stripe-canonical migration), pin a "Legacy" option at the top so the
-// existing value renders. Once the user re-saves, the backend normalizes it
-// to the canonical Stripe code via NormalizeTaxIDType.
+// taxIdTypeOptions returns the choices. If the saved code is an old one, such
+// as "gstin", it comes first as "Legacy", so that it is shown. The next save
+// replaces it.
 export function taxIdTypeOptions(currentValue: string): TaxIdTypeOption[] {
   const sorted = [...STRIPE_TAX_ID_TYPES].sort((a, b) => a.label.localeCompare(b.label))
   if (currentValue && !CANONICAL_VALUES.has(currentValue)) {

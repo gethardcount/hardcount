@@ -1,10 +1,8 @@
-// What the Stripe card says when the key check after Connect failed. The
-// server records the reason text (last_verified_error) and whether Stripe
-// refused the key or the key could not be checked (last_verified_error_kind;
-// tenantstripe describeVerifyError). Before, the card printed Stripe's whole
-// error as JSON under "verification failed" whatever the cause.
+// What the Stripe card says if the key did not pass the check. The server saves
+// the text (last_verified_error) and the kind (last_verified_error_kind):
+// Stripe refused the key, or could not be asked.
 //
-// Dependency-free so the unit tests can load it.
+// It imports nothing else, so that it can be tested alone.
 
 import type { CalloutTone } from './calloutTone'
 
@@ -12,23 +10,20 @@ export interface StripeVerifyNotice {
   tone: CalloutTone
   title: string
   body: string
-  // Label of the collapsed Details holding last_verified_error. Only a
-  // 'rejected' row is known to hold Stripe's own sentence; an 'unavailable'
-  // row may hold a network error from our side (DNS, dial, timeout), and a
-  // row from before migration 0178 may hold the old JSON. So "Stripe's
-  // response" is said only when it is true.
+  // The title of Details, which has last_verified_error. Say "Stripe's
+  // response" only for 'rejected'. For 'unavailable' the text may be an error
+  // of our own network, and a row from before migration 0178 can have JSON.
   detailsLabel: string
-  // The toast after Connect points at the notice instead of repeating it.
+  // The message after Connect. It only points to the notice.
   toastLevel: 'error' | 'warning'
   toastTitle: string
 }
 
 export function stripeVerifyNotice(kind: string | undefined): StripeVerifyNotice {
   if (kind === 'unavailable') {
-    // Covers three cases: Stripe not reached (network), Stripe answered 429,
-    // or Stripe answered 5xx. The sentence must hold for all three, so it
-    // doesn't claim Stripe "didn't answer". The keys are saved but untested:
-    // uncertain, not refused, so amber and a warning toast.
+    // Stripe could not be reached, or answered with a 429 or a 5xx. So do not
+    // say that it did not answer. The keys are saved, and nobody knows yet
+    // whether they work, so this is amber and not red.
     return {
       tone: 'amber',
       title: "Couldn't check keys with Stripe",
@@ -38,8 +33,8 @@ export function stripeVerifyNotice(kind: string | undefined): StripeVerifyNotice
       toastTitle: 'Keys saved, not checked yet',
     }
   }
-  // 'rejected', and rows that failed before the kind was recorded: those were
-  // almost all refused keys, and the advice is the same.
+  // For 'rejected', and for old rows without a kind. Almost all of those were
+  // refused too, and the advice is the same.
   return {
     tone: 'red',
     title: "Stripe didn't accept these keys",
@@ -50,15 +45,13 @@ export function stripeVerifyNotice(kind: string | undefined): StripeVerifyNotice
   }
 }
 
-// The toast's sentence: the notice sits above the key form.
+// The notice is above the form with the keys.
 export const STRIPE_VERIFY_TOAST_BODY = 'See the message above the form.'
 
-// Whether a mode can charge cards. 'refused': Stripe refused the saved key
-// ('rejected', or a failed row from before the kind was recorded). A key
-// Stripe couldn't check ('unavailable') counts as connected: it was not
-// refused, and Settings shows it as unchecked. The setup checklist and the
-// live-mode warning used to count any saved key, so a refused key, or a test
-// key in live mode, ticked "Connect Stripe" and hid the warning.
+// Whether cards can be charged in a mode. 'refused' means that Stripe refused
+// the saved key, and also counts for old rows without a kind. A key that could
+// not be checked is 'connected', because it was not refused. Settings says that
+// it is not checked.
 export type StripeKeyState = 'none' | 'refused' | 'connected'
 
 export function stripeKeyState(
@@ -71,13 +64,11 @@ export function stripeKeyState(
   return 'connected'
 }
 
-// The live-mode banner's sentence when live mode cannot charge cards, or null
-// when it can. The two cases differ on the server. With no live key nothing is
-// charged at all: an owed invoice is emailed for the customer to pay
-// (billing/engine.go emailInvoiceOnce), so "charges will fail" was false. A
-// refused key is still used: the charge is sent and Stripe refuses it. Both
-// stay red, the dashboard's tone for something blocked: amber would read as
-// the test-mode band. Undefined (the keys are still loading) shows nothing.
+// The banner in live mode while no card can be charged, or null. Without a key
+// nothing is charged at all, and the invoice is emailed to the customer
+// (emailInvoiceOnce in billing/engine.go). With a refused key the charge is
+// tried, and Stripe refuses it. So the two need different words. Both are red,
+// because amber is for test mode. While the keys load it is null.
 export interface LiveStripeBanner {
   text: string
   cta: string

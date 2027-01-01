@@ -1,7 +1,8 @@
-// Home's "needs attention" lines. Each line's count is the total of the list
-// it links to, read with the same filter, so the two never disagree (C-04).
+// The lines on Home about what needs someone to act. Each number is the total
+// of the list that the line opens, with the same filter, so the two are always
+// equal.
 //
-// Dependency-free so the unit tests can load it.
+// It imports nothing from React, so that it can be tested alone.
 
 import { outstandingText, type CurrencyAmount } from './money.ts'
 
@@ -13,33 +14,32 @@ export interface AttentionLine {
   to: string
 }
 
-// The lists each line counts and opens. A count is the list's `total` for
-// this query with limit=1.
+// The filter for each number, and the address of its list.
 export const ATTENTION_LISTS = {
-  // A row of the Credit list is one customer's balance in one currency, so
-  // these two lines count balances, not customers.
+  // A row of the Credit list is a balance in one currency, so these two count
+  // balances and not customers.
   outOfCredit: { query: 'balance=out', to: '/credits?balance=out' },
   lowOnCredit: { query: 'balance=low', to: '/credits?balance=low' },
-  // Paid top-ups: the bank holds a chargeback on the payment, or a refund was
-  // made in Stripe with no credit note yet. Either way, no credit note has
-  // revoked credit for that money.
+  // Top-ups with a dispute about the payment, and top-ups that were refunded in
+  // Stripe without a credit note here. In both cases the credit has not been
+  // taken back.
   disputedTopups: { query: 'attention=dispute_open', to: '/invoices?attention=dispute_open' },
   unrecordedReturns: { query: 'attention=outside_return_unrecorded', to: '/invoices?attention=outside_return_unrecorded' },
-  // Invoices the customer paid twice, or paid after they were voided, where
-  // the extra payment is not refunded in Stripe yet.
+  // Invoices that the customer paid twice, or paid after they were voided. That
+  // payment is not refunded yet.
   paymentsToRefund: { query: 'attention=payment_to_refund', to: '/invoices?attention=payment_to_refund' },
   failed: { query: 'status=finalized&payment_status=failed', to: '/invoices?status=finalized&payment_status=failed' },
   open: { query: 'status=finalized', to: '/invoices?status=finalized' },
-  // Active customers with no plan: their usage is recorded but not billed.
+  // Active customers without a plan. Their usage is recorded but not billed.
   noPlan: { query: 'plan=none&status=active', to: '/customers?plan=none&status=active' },
-  // Customers whose plan's billing is failing: an ended period is not
-  // invoiced until it is retried or what failed is fixed.
+  // Customers without an invoice for a period that has ended, because something
+  // failed. It is tried again until it works.
   billingFailing: { query: 'billing=failing', to: '/customers?billing=failing' },
 } as const
 
 export interface AttentionCounts {
-  // undefined while loading or after a failed read: no line rather than 0.
-  // lowOnCredit is 0 while the account has no low-balance setting.
+  // Undefined while it loads or if it could not be loaded. Then show no line,
+  // and not 0. lowOnCredit is 0 if the account has not set a limit.
   outOfCredit?: number
   lowOnCredit?: number
   disputedTopups?: number
@@ -49,17 +49,16 @@ export interface AttentionCounts {
   open?: number
   noPlan?: number
   billingFailing?: number
-  // Refunds share their predicate with the credit-notes filter on the server
-  // (domain.CreditNoteRefundNeedsAttentionSQL), so the overview's count is
-  // the list's.
+  // The server counts with the same rule as the list of credit notes
+  // (domain.CreditNoteRefundNeedsAttentionSQL).
   refunds?: number
-  // The overview's amount owed on the open invoices, per currency.
+  // What is due on open invoices, for each currency.
   outstanding?: readonly CurrencyAmount[]
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-// Critical lines come first, then warnings, then information.
+// The most urgent first.
 const SEVERITY_ORDER: Record<AttentionSeverity, number> = { danger: 0, warning: 1, info: 2 }
 
 export function homeAttentionLines(c: AttentionCounts): AttentionLine[] {
@@ -134,6 +133,6 @@ export function homeAttentionLines(c: AttentionCounts): AttentionLine[] {
       to: ATTENTION_LISTS.open.to,
     })
   }
-  // A stable sort keeps each group in the order above.
+  // Sorting keeps the order above within each group.
   return lines.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
 }

@@ -1,8 +1,8 @@
-// Home's list of usage no price bills (GET /v1/usage/unpriced): the words
-// on each line, and the link its "Add price" opens. The link opens the plan
-// page's Add price dialog filled in with the line's meter and labels.
+// The list on Home of usage that no price bills (GET /v1/usage/unpriced): its
+// words, and the link of "Add price". The link opens the plan with the dialog
+// filled in.
 //
-// This module imports only types so the unit tests can load it
+// It imports only types, so that it can be tested alone
 // (tests/unpricedList.test.ts).
 
 import type { UnpricedUsageLine } from './gen/schemas/unpricedUsageLine'
@@ -11,14 +11,14 @@ import type { LabelRow } from './dimensionLabels'
 export const UNPRICED_CARD_TITLE = 'Usage no price bills'
 export const UNPRICED_CARD_LINE = 'The last 30 days. Customers sent this usage, and no price of their plan bills it. A line leaves once a price takes its usage, from now or from the next period; the usage before that stays unbilled.'
 
-// reasonText says why no price takes a line's usage.
+// reasonText says why no price bills the usage.
 export function reasonText(reason: UnpricedUsageLine['reason']): string {
   return reason === 'not_on_plan' ? 'The plan has no price for this meter' : 'The plan prices this meter, but no price of it takes these events'
 }
 
 type Labels = UnpricedUsageLine['labels']
 
-// shownLabels is the line's labels as text, for the label chips.
+// shownLabels returns the labels as text.
 export function shownLabels(labels: Labels): Record<string, string> {
   return Object.fromEntries(Object.entries(labels ?? {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]))
 }
@@ -30,10 +30,9 @@ function kindOf(v: unknown): string {
   return 'a list or object'
 }
 
-// notTextNote names the labels the events sent as something other than
-// text, or is null when there are none. A price's labels are text, so a
-// price naming such a label never takes these events (usage.takes), and
-// Add price leaves it out.
+// notTextNote names the labels whose value is not text, or returns null. A
+// price has only text in its labels, so it can never match such an event
+// (usage.takes). Add price leaves these labels out.
 export function notTextNote(labels: Labels): string | null {
   const bad = Object.entries(labels ?? {}).filter(([, v]) => typeof v !== 'string')
   if (bad.length === 0) return null
@@ -42,9 +41,9 @@ export function notTextNote(labels: Labels): string | null {
   return `Not sent as text: ${list}. A price's labels are text, so no price naming ${it} takes these events. Send ${it} as text; Add price leaves ${it} out.`
 }
 
-// costText is what the line's usage cost at the providers, and how many of
-// its events carried no cost. usd formats US cents: provider costs are in
-// US cents, whatever the plan's currency.
+// costText says what the usage cost at the providers, and how many events had
+// no cost. The costs are always in US cents, whatever the plan's currency is.
+// usd formats them.
 export function costText(line: Pick<UnpricedUsageLine, 'provider_cost_cents' | 'events' | 'events_without_cost'>, usd: (cents: string) => string): string {
   if (line.events_without_cost === line.events) return 'No provider cost recorded'
   const cost = `${usd(line.provider_cost_cents)} at your providers`
@@ -55,8 +54,8 @@ export function costText(line: Pick<UnpricedUsageLine, 'provider_cost_cents' | '
 const ADD_PRICE = 'add_price'
 const LABELS = 'labels'
 
-// addPriceLink opens the line's plan with its Add price dialog filled in,
-// with the labels sent as text (notTextNote).
+// addPriceLink opens the plan with the Add price dialog, filled in with the
+// meter and the labels that are text.
 export function addPriceLink(line: Pick<UnpricedUsageLine, 'plan_id' | 'meter_id' | 'labels'>): string {
   const text = Object.fromEntries(Object.entries(line.labels ?? {}).filter(([, v]) => typeof v === 'string'))
   const q = new URLSearchParams({ [ADD_PRICE]: line.meter_id, [LABELS]: JSON.stringify(text) })
@@ -68,8 +67,8 @@ export interface AddPriceFrom {
   labels: LabelRow[]
 }
 
-// readAddPrice reads addPriceLink's query, or null when there is none.
-// A value that is not text, from a link edited by hand, is left out.
+// readAddPrice reads that link, or returns null if there is none. It leaves out
+// a value that is not text, in case someone has changed the link.
 export function readAddPrice(q: URLSearchParams): AddPriceFrom | null {
   const meterId = q.get(ADD_PRICE)
   if (!meterId) return null
@@ -80,12 +79,12 @@ export function readAddPrice(q: URLSearchParams): AddPriceFrom | null {
       labels = Object.entries(raw).filter(([, v]) => typeof v === 'string').map(([key, value]) => ({ key, value: value as string }))
     }
   } catch {
-    // A link edited by hand: open the dialog with the meter only.
+    // The labels cannot be read. Open the dialog with the meter only.
   }
   return { meterId, labels }
 }
 
-// withoutAddPrice is q without addPriceLink's keys, for when the dialog
+// withoutAddPrice takes this link out of the address, for when the dialog
 // closes.
 export function withoutAddPrice(q: URLSearchParams): URLSearchParams {
   const out = new URLSearchParams(q)

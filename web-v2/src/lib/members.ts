@@ -1,6 +1,6 @@
 import { apiRequest } from './api'
 
-// Mirrors MemberView in internal/dashmembers/handler.go.
+// MemberView in internal/dashmembers/handler.go.
 export interface MemberView {
   user_id: string
   email: string

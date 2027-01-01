@@ -1,6 +1,5 @@
-// Words for a saved payment method and for removing one. Plain data so the
-// unit tests can check each branch. The page reads chargeable from the API;
-// a method's type only picks its label.
+// Words for a saved payment method and for removing one. Whether it can be
+// charged comes from the API (chargeable). The type is only for the name.
 
 type MethodWords = { type: string; chargeable: boolean; card_brand?: string | null; card_last4?: string | null }
 
@@ -9,8 +8,7 @@ export function cardLabel(pm: { card_brand?: string | null; card_last4?: string 
   return `${brand.charAt(0).toUpperCase() + brand.slice(1)} ····${pm.card_last4 || '????'}`
 }
 
-// The dashboard's name for each payment method type it knows. Any other type
-// is shown as Stripe names it.
+// Names for the types. Any other type is shown with Stripe's name.
 const TYPE_LABELS: Record<string, string> = {
   link: 'Link',
   us_bank_account: 'US bank account',
@@ -20,13 +18,13 @@ function typeLabel(type: string): string {
   return TYPE_LABELS[type] ?? type
 }
 
-// methodLabel names a saved method: one Hardcount can charge by its card,
-// any other by its type.
+// methodLabel names a method: by its card if it can be charged, and otherwise
+// by its type.
 export function methodLabel(pm: MethodWords): string {
   return pm.chargeable ? cardLabel(pm) : typeLabel(pm.type)
 }
 
-// methodDetail is the line under a method's name.
+// methodDetail is the line below the name.
 export function methodDetail(pm: MethodWords & { card_exp_month?: number; card_exp_year?: number }): string {
   if (!pm.chargeable) return "Hardcount can't charge it"
   return pm.card_exp_month && pm.card_exp_year
@@ -34,9 +32,8 @@ export function methodDetail(pm: MethodWords & { card_exp_month?: number; card_e
     : 'Saved card'
 }
 
-// unchargeableNotice is the customer page's sentence when the customer has
-// saved payment methods and Hardcount can charge none of them. It is null
-// when one can be charged: the others are then simply listed beside it.
+// unchargeableNotice is the sentence for a customer whose methods cannot be
+// charged at all. It is null if one of them can.
 export function unchargeableNotice(pms: MethodWords[]): string | null {
   if (pms.length === 0 || pms.some(pm => pm.chargeable)) return null
   let saved: string
@@ -50,16 +47,16 @@ export function unchargeableNotice(pms: MethodWords[]): string | null {
   return `${saved} Hardcount charges cards only: send the customer a setup link to add a card.`
 }
 
-// The remove confirm. Removing a method also removes it at Stripe. When it is
-// the only card, new invoices can't be charged until the customer adds
-// another one. When other cards remain and this one is the default, the
-// server makes the newest remaining card the default in the same step
-// (paymentmethods.Service.Detach), so charging carries on. A method Hardcount
-// can't charge is never the default, so removing it changes no card;
-// hasCard says whether the customer has one.
+// removeMethodSentence is the question before removing a method, which removes
+// it at Stripe too.
 //
-// It promises no email to the customer: a link to add a card goes out only
-// when the customer has an address and email sending is set up.
+// Without the only card, new invoices cannot be charged until the customer adds
+// one. If others remain and this is the default, the server makes the newest of
+// them the default (paymentmethods.Service.Detach). A method that cannot be
+// charged is never the default, so removing it changes nothing for the cards.
+//
+// It promises no email, because a link to add a card is sent only if the
+// customer has an address and the server has SMTP.
 export function removeMethodSentence(o: { chargeable: boolean; hasCard: boolean; onlyCard: boolean; isDefault: boolean }): string {
   if (!o.chargeable) {
     return o.hasCard

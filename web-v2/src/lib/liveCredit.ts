@@ -1,9 +1,9 @@
-// The customer page's credit figure: what is left, from the live read (GET
-// /v1/credits/balance/{customer_id}/live, the figure GET /v1/gate gives), with
-// the parts beside it: the balance, what invoices still have to draw, and the
-// usage not invoiced yet. The settled balance moves only when an invoice draws
-// the credit, so on its own it reads full while usage runs it down. One
-// figure per currency, never added together.
+// What is left of a customer's credit now (GET
+// /v1/credits/balance/{customer_id}/live), as GET /v1/gate counts it. Beside it
+// are its parts: the balance, the invoices that wait for credit, and the usage
+// that is not invoiced yet. The balance alone changes only with an invoice, so
+// it would look full while usage is using it up. Each currency has its own
+// figure.
 import { formatCents } from './money.ts'
 import type { CreditLiveBalance } from './gen/schemas/creditLiveBalance.ts'
 
@@ -11,15 +11,14 @@ export const LIVE_UNREAD = "Couldn't read this period's usage, so this is the ba
 
 export interface CreditFigure {
   label: 'Credit left' | 'Credit balance'
-  // pastZero: how far past zero the customer has gone, or null.
+  // How far the customer is below zero, or null.
   figures: { currency: string; cents: number; line: string | null; pastZero: string | null }[]
   note: string | null
 }
 
-// creditFigure: from the live read when it answered. When it failed, the
-// settled balance, called a balance, with LIVE_UNREAD. Null while the read it
-// needs is still loading, or when the settled balance failed too: the page
-// then shows its own load state.
+// creditFigure returns the figure to show. If what is left now cannot be
+// loaded, it shows the balance and says so (LIVE_UNREAD). It returns null while
+// it loads, and if the balance cannot be loaded either.
 export function creditFigure({ live, settled, liveFailed }: {
   live: CreditLiveBalance | undefined
   settled: { data: { currency: string; balance_cents: number }[] } | undefined
@@ -34,7 +33,8 @@ export function creditFigure({ live, settled, liveFailed }: {
         cents: b.estimated_remaining_cents,
         line: [
           `Balance ${formatCents(b.balance_cents, b.currency)}`,
-          // Only while an invoice waits: it is the reason the figure is below the balance less the usage.
+          // Only if an invoice waits, because it explains why less is left than
+          // the balance without the usage.
           ...(b.waiting_for_credit_cents > 0 ? [`Waiting for credit ${formatCents(b.waiting_for_credit_cents, b.currency)}`] : []),
           `Usage not invoiced ${formatCents(b.unbilled_usage_cents, b.currency)}`,
         ].join(' · '),

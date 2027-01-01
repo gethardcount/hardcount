@@ -1,9 +1,8 @@
-// The places where the dashboard depends on the server being able to send
-// email: Forgot password, and the actions that email a customer. Each
-// has two versions, email set up or not; both live here so a test covers each
-// one.
+// What the dashboard says where the server has to send an email: after Forgot
+// password and at the buttons that email a customer. Each has a text for a
+// server without email.
 //
-// Dependency-free so the unit tests can load it.
+// It imports nothing else, so that it can be tested alone.
 
 import type { CalloutTone } from './calloutTone'
 
@@ -11,19 +10,18 @@ export interface EmailNotice {
   tone: CalloutTone
   title: string
   body: string
-  // The off version carries a Details line for whoever runs Hardcount (env var
-  // names live there, never in the sentence).
+  // Whether to add Details for the person who runs the server. Names of
+  // settings belong there and not in the sentence.
   operatorDetails: boolean
 }
 
-// What the Forgot password page shows after submit. not_configured means SMTP
-// or the dashboard address is missing (user handler), so "can't send email"
-// would be untrue when only the address is; the sentence says "reset links".
+// resetSentNotice is the text after Forgot password. 'not_configured' means
+// that SMTP or the dashboard's address is missing. So say "reset links" and not
+// "email", because email may work.
 //
-// The other version stays conditional on purpose: the reply is the same
-// whether or not the address has an account, and whether or not the
-// 3-per-hour cap skipped the send (internal/user/handler.go), so it can't be
-// used to find out who has an account.
+// Otherwise it says only that a link was sent if the address is known. The
+// server gives the same answer in every case, or anyone could find out who has
+// an account.
 export function resetSentNotice(emailDelivery: string | undefined, email: string): EmailNotice {
   if (emailDelivery === 'not_configured') {
     return {
@@ -41,13 +39,12 @@ export function resetSentNotice(emailDelivery: string | undefined, email: string
   }
 }
 
-// The note under an email action that is disabled because the server has no
-// SMTP.
+// The text under a button that is disabled because the server has no SMTP.
 export const EMAIL_OFF_NOTE = "Email isn't set up on this server."
 
-// Disable an email action, with EMAIL_OFF_NOTE, while the server has no SMTP
-// (whoami.smtp_configured); the send would answer 409 email_not_configured.
-// Unknown (whoami loading) counts as available.
+// emailActionState disables a button while the server has no SMTP, because
+// sending would give a 409 (email_not_configured). While that is not known, the
+// button works.
 export function emailActionState(canSendEmail: boolean | undefined): { disabled: boolean; note?: string } {
   return canSendEmail === false ? { disabled: true, note: EMAIL_OFF_NOTE } : { disabled: false }
 }

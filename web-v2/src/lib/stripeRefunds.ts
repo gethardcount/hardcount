@@ -1,16 +1,12 @@
-// Refunds made in Stripe outside Hardcount (ADR-134): what the invoice page
-// offers for each one Hardcount flagged instead of recording. Pure, so each
-// rule is pinned by tests/stripeRefunds.test.ts; the page only renders it.
+// What the invoice page offers for a refund that was made in Stripe and is not
+// recorded here (ADR-134). tests/stripeRefunds.test.ts checks the rules.
 //
-// The buttons come from GET /v1/invoices/{id}/stripe-refunds, not from the
-// notice's actions: the notice names one refund at most (record_stripe_refund),
-// and on an invoice whose payment Hardcount also flagged it keeps that
-// anomaly's reason and carries no refund action. Reading the refunds themselves
-// covers every refund the invoice holds. The notice's action only says whose
-// button leads (primaryRefundId).
+// The buttons come from GET /v1/invoices/{id}/stripe-refunds and not from the
+// notice. The notice names at most one refund, and none if it is about a
+// problem with the payment. It only decides which button comes first
+// (primaryRefundId).
 
-// The fields of a refund made in Stripe these rules read
-// (components["schemas"]["InvoiceStripeRefund"]).
+// The fields of such a refund that are needed here.
 export interface StripeRefundRow {
   stripe_refund_id: string
   amount_cents: number
@@ -20,7 +16,7 @@ export interface StripeRefundRow {
   review_reason?: string
 }
 
-// The fields of a credit note on the invoice these rules read.
+// The fields of a credit note that are needed here.
 export interface StripeRefundNote {
   id: string
   credit_note_number: string
@@ -30,28 +26,27 @@ export interface StripeRefundNote {
 }
 
 export interface StripeRefundChoices {
-  // Credit notes whose own card refund failed and whose refund amount is this
-  // refund's: the refund can become their card refund. Offered only for the
-  // review reason credit_note_refund_failed, the case the server flags it for.
+  // Credit notes whose own refund failed and had the same amount. This refund
+  // can take its place. Only for the reason credit_note_refund_failed.
   attachTo: StripeRefundNote[]
-  // Record it as a new credit note linked to the refund.
+  // Make a new credit note for it.
   record: boolean
-  // Mark it handled outside Hardcount. Always offered for a flagged refund.
+  // Say that it was handled elsewhere. Always possible.
   dismiss: boolean
 }
 
-// Refunds the operator still has to act on, oldest first as the API sends
-// them, except that one whose credit note is not written yet comes first:
-// no credit note has revoked the credit it paid for, and the notice shows
-// it before a newer refund flagged for another reason.
+// flaggedStripeRefunds returns the refunds that wait for the operator, the
+// oldest first. One without a credit note yet (credit_note_not_written) comes
+// before all others, as in the notice. The credit that it paid for has not been
+// taken back.
 export function flaggedStripeRefunds<T extends StripeRefundRow>(refunds: readonly T[] | undefined): T[] {
   const flagged = (refunds ?? []).filter(r => r.outcome === 'needs_review')
   const unwritten = (r: T) => r.review_reason === 'credit_note_not_written'
   return [...flagged.filter(unwritten), ...flagged.filter(r => !unwritten(r))]
 }
 
-// primaryRefundId is the refund whose first button leads: the one the
-// notice's record action names, else the first flagged.
+// primaryRefundId is the refund whose button is the main one: the one that the
+// notice names, or else the first.
 export function primaryRefundId(
   flagged: readonly StripeRefundRow[],
   noticeActions: readonly { code: string; target_id?: string }[],
@@ -60,20 +55,19 @@ export function primaryRefundId(
   return flagged.find(r => r.stripe_refund_id === named)?.stripe_refund_id ?? flagged[0]?.stripe_refund_id
 }
 
-// Review reasons whose refund can be recorded as a credit note. The others
-// are refused by the server's checks, and the notice tells the operator to
-// handle them in Stripe or their own books and dismiss them:
-// exceeds_creditable is more than the invoice has left to credit, and
-// currency_mismatch fails the currency check. credit_note_not_written is a
-// refund whose note Hardcount has not written yet: recording it writes it,
-// and on a top-up revokes the credit the refund paid for.
+// The reasons for which a credit note can be made. The server refuses the
+// others: exceeds_creditable is more than is left on the invoice, and
+// currency_mismatch is in another currency. The operator handles those in
+// Stripe and dismisses them here.
+//
+// credit_note_not_written is a refund for which Hardcount has not made the note
+// yet. Recording it makes the note, and for a top-up takes back the credit.
 const RECORDABLE_REASONS = new Set(['seen_late', 'invoice_not_paid', 'credit_note_refund_failed', 'credit_note_not_written'])
 
-// stripeRefundChoices is what the notice offers for one flagged refund. Record
-// and Attach follow the server's own checks, so a button is never offered for
-// a request it refuses: the refund succeeded at Stripe, and Record needs a
-// paid invoice (a refund flagged invoice_not_paid can be recorded once the
-// invoice is paid).
+// stripeRefundChoices returns what is offered for one refund. It checks the
+// same as the server, so that no button leads to a refusal. To be recorded, the
+// refund must have succeeded at Stripe and the invoice must be paid. One with
+// the reason invoice_not_paid can be recorded once the invoice is paid.
 export function stripeRefundChoices(
   refund: StripeRefundRow,
   invoice: { status: string; payment_status: string },
@@ -93,9 +87,9 @@ export function stripeRefundChoices(
   }
 }
 
-// recordConsequences is what the Record dialog says follows: the customer is
-// not refunded again, on a top-up the note revokes the credit the refund
-// paid for, and the note is final.
+// recordConsequences says what recording will do. The customer gets no second
+// refund, for a top-up the credit is taken back, and the credit note cannot be
+// undone.
 export function recordConsequences(billingReason: string | undefined): string[] {
   const lines = ['The customer is not refunded again.']
   if (billingReason === 'topup') lines.push('On this top-up it also removes the unused credit this refund paid for.')
@@ -103,19 +97,17 @@ export function recordConsequences(billingReason: string | undefined): string[] 
   return lines
 }
 
-// dismissConsequences is what the Dismiss dialog adds on a top-up: dismissing
-// writes no note, so Hardcount revokes none of the top-up's credit. Some of
-// it may be spent already, so the line does not say the customer keeps it.
+// dismissConsequences says that dismissing takes back no credit. Do not say
+// that the customer keeps it, because a part may be used already.
 export function dismissConsequences(billingReason: string | undefined): string[] {
   return billingReason === 'topup' ? ['Hardcount does not remove the credit this refund paid for.'] : []
 }
 
-// The most a dismissal note may be, as the server checks it.
+// The most characters that the server takes.
 const DISMISS_NOTE_MAX = 1000
 
-// dismissNoteError is the line under the dismissal note, or '' when it can
-// be sent. The server trims the note and counts characters (code points),
-// not UTF-16 units, so an emoji counts once here too.
+// dismissNoteError is the error for the note, or ''. It counts as the server
+// does: without spaces at the ends, and an emoji as one character.
 export function dismissNoteError(note: string): string {
   const n = note.trim()
   if (!n) return 'Say how you handled this refund.'

@@ -1,11 +1,9 @@
-// Usage quantities as the Usage Events page shows them. The server sends a
-// quantity as a decimal string (NUMERIC(38,12)), so it is formatted as text,
-// never through a float: "1234567.000000000000" reads "1,234,567" and
-// "0.000000000001" stays exact.
+// Quantities on the Usage Events page. The server sends text with up to 12
+// decimals. Never make a number of it, because that could lose digits.
 
-// formatQuantity adds thousands separators to the whole part and drops
-// trailing zeros from the fraction. Anything that isn't a plain decimal is
-// returned as it came.
+// formatQuantity adds commas and removes zeros at the end:
+// "1234567.000000000000" is "1,234,567". It returns anything that is not a
+// number as it is.
 export function formatQuantity(raw: string): string {
   const m = /^(-?)(\d+)(?:\.(\d*))?$/.exec(raw.trim())
   if (!m) return raw
@@ -16,10 +14,9 @@ export function formatQuantity(raw: string): string {
   return out === '0' || out === '' ? '0' : sign + out
 }
 
-// unitFor names a meter's unit for a quantity: "1 call", "2 calls". A meter
-// unit is free text the operator typed ("call", "token", "GB", "tokens"),
-// so only a lower-case word gets a plural ending; an abbreviation ("GB") or
-// a unit already ending in s is left alone.
+// unitFor returns the unit for a quantity: "1 call", "2 calls". The operator
+// typed the unit, so add an s only to a word in small letters without one. "GB"
+// stays.
 export function unitFor(quantity: string, unit: string): string {
   const u = unit.trim()
   if (!u) return ''
@@ -30,7 +27,7 @@ export function unitFor(quantity: string, unit: string): string {
   return u + 's'
 }
 
-// quantityWithUnit reads "12,500 tokens", or just the number with no unit.
+// quantityWithUnit is "12,500 tokens", or only the number if there is no unit.
 export function quantityWithUnit(raw: string, unit: string): string {
   const u = unitFor(raw, unit)
   return u ? `${formatQuantity(raw)} ${u}` : formatQuantity(raw)

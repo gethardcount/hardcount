@@ -2,40 +2,36 @@ import type { PriceShape } from './api'
 import { shiftDecimal, unitScale } from './priceDisplay'
 import { amountInputError, dollarsToRateCents } from './priceInput'
 
-// The price form's value, as typed: the rate in currency units, per the unit
-// the rate card shows for the meter (unitScale): per 1M tokens on a tokens
-// meter, per unit on any other. It goes out as decimal cents per unit, by
-// string math, so sub-cent rates stay exact.
+// The price as it is typed: in units of the currency, for 1M tokens or for one
+// of any other unit (unitScale). The server gets it as cents for one unit,
+// worked out on the text, so that no digit is lost.
 export interface PriceShapeInput {
   unitAmount: string
 }
 
-// The box an error belongs under.
+// The box to which an error belongs.
 export type ShapeField = 'unitAmount'
 export interface ShapeError { field: ShapeField; message: string }
 
-// The server keeps at most 12 decimal places of cents per unit.
+// The server keeps at most 12 decimals of a cent.
 const MAX_CENT_DECIMALS = 12
 
-// rateInBox is a price's rate as the box shows it: currency units per the
-// meter's unit, exactly, as the rate card shows it. buildPriceShape reads it
-// back to the same cents.
+// rateInBox is a saved price as the box shows it. buildPriceShape turns it back
+// into the same cents.
 export function rateInBox(cents: string, unit: string): string {
   return shiftDecimal(cents, unitScale(unit).scale - 2)
 }
 
-// rateExample is a valid rate for the box: the placeholder and the example
-// in its refusals.
+// rateExample is a right price for the box, as an example.
 export function rateExample(unit: string): string {
   return unitScale(unit).scale ? '3.00' : '0.01'
 }
 
-// buildPriceShape turns the form into the request's shape, or the error to
-// show under the box. `unit` is the meter's unit. Nothing is rounded or
-// filled in. The server accepts 0 as a deliberate free rate, so a blank box
-// is refused here: the server cannot tell it from a typed 0. A negative, and
-// a rate finer than the server keeps, are refused here too, in the unit
-// the rate was typed in.
+// buildPriceShape turns what was typed into the request, or returns the error
+// for the box. unit is the meter's. It never rounds. It refuses an empty box,
+// because the server would take it for a free price. It also refuses a negative
+// price and one with too many decimals, and names the unit in which it was
+// typed.
 export function buildPriceShape(f: PriceShapeInput, unit: string): { shape: PriceShape } | { error: ShapeError } {
   const { scale, per } = unitScale(unit)
   const typed = dollarsToRateCents(f.unitAmount)

@@ -1,11 +1,10 @@
-// Colours for the dashboard's one notice shape (components/Callout). Three
-// tones only, chosen by how urgent the state is:
-//   neutral: information, nothing to do
-//   amber:   needs action soon
-//   red:     money at risk or something is blocked
-// Every tone carries its own dark-mode classes; two hand-copied boxes on the
-// subscription page once had none and rendered as bright light-mode panels in
-// dark mode. Plain data so the unit tests can check it.
+// The colors of a notice (components/Callout), by how urgent it is:
+//
+// - neutral: for information
+// - amber: act soon
+// - red: money is at risk, or something is stopped
+//
+// Each has its own colors for dark mode.
 
 export type CalloutTone = 'neutral' | 'amber' | 'red'
 
@@ -24,8 +23,8 @@ export const CALLOUT_TONE_CLASSES: Record<CalloutTone, { box: string; icon: stri
   },
 }
 
-// toneForSeverity maps the server's attention severity onto a tone. An
-// unknown severity reads as information, never as a warning.
+// toneForSeverity returns the color for the server's severity. An unknown one
+// is neutral.
 export function toneForSeverity(severity: string | undefined): CalloutTone {
   if (severity === 'critical') return 'red'
   if (severity === 'warning') return 'amber'

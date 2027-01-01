@@ -4,20 +4,12 @@ import { ApiError } from './api'
 import { errorToast, type ErrorToast } from './errorCopy'
 
 /**
- * Routes a server error onto a react-hook-form instance.
+ * applyApiError shows a server's error in a form. If it names a field of this
+ * form, the message goes to that field, which gets the focus. Any other error
+ * is shown as a message (showApiError), so that it is never lost.
  *
- * - If the server returned a field-scoped error (ApiError.field maps to a form
- *   field), the message is attached to that input via form.setError — the user
- *   sees an inline highlight under the offending field. The input is also
- *   focused so keyboard users land on the problem immediately.
- * - If the error is field-less (InvalidState, NotFound, 500s, unexpected
- *   errors) or the field isn't rendered in this form, it shows as a toast
- *   (see showApiError) instead of silently disappearing.
- *
- * Pass `fields` as either:
- *   - `string[]` of form field names when server and form names match, or
- *   - `Record<string, string>` mapping server-field → form-field when they
- *     differ (e.g. backend `external_id` maps to form `externalId`).
+ * fields has the names of the form's fields, or maps the server's names to
+ * them if they differ.
  *
  * @example
  * applyApiError(form, err, ['external_id', 'display_name', 'email'])
@@ -53,16 +45,12 @@ export function applyApiError<T extends FieldValues>(
 }
 
 /**
- * Show an error toast for a failed action. The caller's title names what
- * failed ("Couldn't attach meter"); the body is one sentence from
- * lib/errorCopy: the server's own explanation for a request it refused, or
- * plain words for a network failure, a rate limit or a server fault. A
- * server fault also offers [Copy ID] so the operator can hand the request
- * id to support; a validation error does not, the sentence says what to fix.
- * A 401 shows nothing: the session handler sends the operator to sign-in.
+ * showApiError shows the message for an action that failed. title says what
+ * failed ("Couldn't attach meter"), and below it is a sentence from
+ * lib/errorCopy. For a fault of the server there is a button to copy the ID,
+ * for support. A 401 shows nothing, because the dashboard goes to the sign-in.
  *
- * Prefer this helper over raw `toast.error(err.message)` for every mutation
- * catch/onError path, even when you don't need form-field routing.
+ * Use it after every action, and never toast.error(err.message).
  */
 export function showApiError(err: unknown, title: string): void {
   showErrorToast(errorToast(err, title))

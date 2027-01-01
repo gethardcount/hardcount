@@ -1,16 +1,10 @@
-// What the invoice document shows about its seller and its issue state, in
-// one place, so the detail page agrees with the PDF and the hosted page.
+// What an invoice shows about its seller and its dates, the same as in the PDF
+// and on the customer's page.
 //
-// Two rules:
-// - Never print a made-up seller. The page used to show "VELOX" and "Your
-//   Company" when the company name was unset, while the PDF printed "Velox"
-//   (Hardcount's old name).
-//   Now an unset name shows nothing on the document and the page says the
-//   seller details are missing, with a link to Settings.
-// - A draft is not issued. Its issue and due dates are
-//   set when it is finalized, so the page says "Draft — not issued"
-//   instead of a date the customer will never see. A draft voided before
-//   it was issued says "Never issued", for the same reason.
+// - Never make up a seller. Without a company name show nothing, and remind the
+//   operator with a link to Settings.
+// - Never show a draft's dates, because finalizing sets the real ones. Say
+//   "Draft — not issued", and for a draft that was voided "Never issued".
 import { formatInvoiceDate } from './dates'
 import type { EffectiveNow } from './effectiveNow'
 
@@ -58,11 +52,10 @@ export function formatAddressLines(a: {
   return lines
 }
 
-// sellerBlock is the "From" content. An issued invoice shows the company
-// details it was issued with (ADR-109), so a later settings edit does not
-// change it. A draft, or an invoice issued before the copy existed, shows the
-// current settings. `name` is "" when unset; callers never substitute a
-// placeholder.
+// sellerBlock returns the seller. An issued invoice has a copy of the company
+// details from that day, so a later change does not reach it (ADR-109). A
+// draft, and an old invoice without a copy, shows the current settings. name is
+// "" if there is none. Do not put anything else there.
 export function sellerBlock(
   invoice: { supplier_snapshot?: SupplierFields | null },
   settings?: CompanySettingsFields | null,
@@ -87,9 +80,9 @@ export function sellerBlock(
   }
 }
 
-// sellerMissing: the document would go out with no seller name. Only
-// decided once settings have loaded (or the invoice carries its own copy),
-// so the warning never flashes while the page loads.
+// sellerMissing says whether the invoice has no seller's name. It is false
+// until the settings have loaded, so that the reminder does not appear for a
+// moment.
 export function sellerMissing(
   invoice: { supplier_snapshot?: SupplierFields | null },
   settings: CompanySettingsFields | null | undefined,
@@ -99,24 +92,23 @@ export function sellerMissing(
   return sellerBlock(invoice, settings).name === ''
 }
 
-// SELLER_SETTINGS_PATH is where the company name and address are set.
+// Where the company name and address are entered.
 export const SELLER_SETTINGS_PATH = '/settings'
 
 export interface IssueDates {
   issued: string
   due: string
-  // Shown under the due value when it is not a date yet.
+  // The text under the due date when there is none yet.
   dueHint?: string
 }
 
-// issueDates is what the document shows for Issued and Due. `fmt` formats a
-// timestamp as a date (the page passes its own, timezone-aware formatter).
-// A draft gets its dates at finalize: due is Net N from then. A top-up has no
-// due date and is issued by its payment; one withdrawn unpaid was never issued.
-// A voided invoice with no bill_to_snapshot (written only on issue) was
-// voided as a draft, and shows "Never issued", not the dates a draft has
-// from creation. One issued before migration 0177 shows the same. The PDF
-// prints the same words (issueDateRows).
+// issueDates returns the texts for Issued and Due. fmt formats a date. The PDF
+// has the same words (issueDateRows).
+//
+// A draft's dates are not final, so say that it is due N days after finalizing.
+// A top-up has no due date. A voided invoice without a bill_to_snapshot was
+// never issued, because issuing writes that. A few old invoices, from before
+// migration 0177, look the same.
 export function issueDates(
   inv: {
     status: string
@@ -153,24 +145,23 @@ export function issueDates(
 }
 
 /**
- * The name an invoice goes by: its number, or "Prepaid credit" for a top-up
- * not yet numbered (an unpaid one, or one withdrawn before it was paid).
+ * Returns the invoice's number, or "Prepaid credit" for a top-up, which has
+ * none until it is paid.
  */
 export function invoiceLabel(inv: { invoice_number?: string | null; billing_reason?: string | null }): string {
   if (!inv.invoice_number && inv.billing_reason === 'topup') return 'Prepaid credit'
   return inv.invoice_number ?? ''
 }
 
-/** An unpaid top-up: a draft that sells prepaid credit, issued when it is paid. */
+/** An unpaid top-up is a draft that sells credit. Its payment issues it. */
 export function isUnpaidTopup(inv: { status?: string | null; billing_reason?: string | null }): boolean {
   return inv.status === 'draft' && inv.billing_reason === 'topup'
 }
 
 /**
- * The invoice page's words for its link and payment actions. An unpaid
- * top-up's link is how the customer pays, so it is the payment link, and
- * its menu uses the words of its notice (the server's topup_awaiting_payment
- * actions), which call the same page actions.
+ * Returns the words for the link and the payment. For an unpaid top-up, the
+ * link is how the customer pays, so it is called the payment link, as in the
+ * server's notice.
  */
 export function invoiceActionWords(inv: { status?: string | null; billing_reason?: string | null }) {
   return isUnpaidTopup(inv)
@@ -179,11 +170,9 @@ export function invoiceActionWords(inv: { status?: string | null; billing_reason
 }
 
 /**
- * Whether the invoice page's menu offers the payment link's action (code
- * copy_payment_link or email_payment_link). On an unpaid top-up, only when its
- * server notice does: the notice knows whether the payment page can take a
- * card and whether email works, and the menu must not contradict it. Any
- * other invoice keeps the page's own rules (true here).
+ * Says whether the menu offers the payment link. For an unpaid top-up it does
+ * so only if the server's notice does. The server knows whether the page can
+ * take a card and whether email works. For any other invoice it is true.
  */
 export function menuOffersLink(
   inv: { status?: string | null; billing_reason?: string | null; attention?: { actions?: { code: string }[] | null } | null },
@@ -194,26 +183,25 @@ export function menuOffersLink(
 }
 
 /**
- * Whether the invoice has a PDF: every invoice but a top-up its payment never
- * issued, an unpaid one or one withdrawn. The server refuses that PDF too.
+ * Says whether the invoice has a PDF. Only a top-up that was never paid has
+ * none, and the server refuses it too.
  */
 export function hasDocument(inv: { status?: string | null; billing_reason?: string | null }): boolean {
   return !(inv.billing_reason === 'topup' && (inv.status === 'draft' || inv.status === 'voided'))
 }
 
 /**
- * Whether the invoice page shows the Activity card: an issued invoice, or an
- * unpaid top-up, whose link is sent and card charged before it is issued.
- * Any other draft has no activity yet.
+ * Says whether to show the activity. A draft has none, except an unpaid
+ * top-up: its link is sent, and its card charged, before it is issued.
  */
 export function showsActivity(inv: { status?: string | null; billing_reason?: string | null }): boolean {
   return inv.status !== 'draft' || isUnpaidTopup(inv)
 }
 
 /**
- * The credit a top-up sells, from its one commit line: the amount and the
- * days it lasts after payment (null: it never expires). Null when no line
- * sells credit.
+ * Returns the credit that a top-up sells: the amount, and the days it is valid
+ * after the payment, or null if it never expires. Null if no line sells
+ * credit.
  */
 export function topupCredit(
   items: ReadonlyArray<{ line_type: string; commit_granted_cents?: number | null; credit_valid_days?: number | null }>,
@@ -223,17 +211,17 @@ export function topupCredit(
   return { creditCents: line.commit_granted_cents, validDays: line.credit_valid_days ?? null }
 }
 
-/** How long a top-up's credit lasts, in the operator's words. */
+/** Says how long the credit of a top-up is valid. */
 export function creditLastsText(validDays: number | null): string {
   if (validDays == null) return 'Never expires'
   return validDays === 1 ? 'Lasts 1 day after payment' : `Lasts ${validDays} days after payment`
 }
 
 /**
- * How long a paid top-up's credit lasts: as long as the grant its payment
- * funded (`credit_grant.expires_at`, null: never). The line's days are only
- * the offer, and a top-up from before them has none. While now is not known
- * it gives the date alone.
+ * Says how long the credit of a paid top-up is valid, from the credit itself
+ * (credit_grant.expires_at, where null means for ever). The days on the line
+ * are only what was offered, and old top-ups have none. Without the current
+ * time it gives only the date.
  */
 export function paidCreditLastsText(expiresAt: string | null, billingTimezone: string | null | undefined, now: EffectiveNow | undefined): string {
   if (expiresAt == null) return 'Never expires'

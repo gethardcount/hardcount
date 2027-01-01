@@ -1,8 +1,6 @@
-// Plain labels for the server's attention reason codes. The server sends a
-// typed code; the dashboard owns the words, so wording changes need no
-// server release. Shared by the invoice page notice and the invoice list,
-// so the two never disagree. A raw code ("payment_anomaly") is never shown:
-// an unmapped reason falls back to a generic label.
+// Words for the reasons why an invoice needs someone to act. The server sends
+// only a code. The invoice page and the list both use these. Never show a code.
+// An unknown one gets a general label.
 
 const REASON_LABELS: Record<string, string> = {
   payment_failed: 'Payment failed',
@@ -11,24 +9,23 @@ const REASON_LABELS: Record<string, string> = {
   payment_scheduled: 'Payment scheduled',
   topup_awaiting_payment: 'Awaiting payment',
   no_payment_method: 'No payment method',
-  // A double charge, an amount or currency mismatch, or a payment that
-  // arrived on a voided invoice: someone must look at it.
+  // Someone has to look at it: a payment came twice, had the wrong amount or
+  // currency, or was for a voided invoice.
   payment_anomaly: 'Payment needs review',
-  // A usage invoice credit does not cover yet: no card is charged for it,
-  // and the customer's next credit purchase pays it.
+  // A usage invoice that credit does not cover yet. No card is charged for it,
+  // and the customer's next purchase of credit pays it.
   paid_from_credit: 'Awaiting credit',
-  // A refund made in the Stripe dashboard that Hardcount did not record
-  // (ADR-134): the operator records it, attaches it or dismisses it.
+  // A refund that was made in Stripe and is not recorded here (ADR-134). The
+  // operator records, attaches or dismisses it.
   refunded_in_stripe: 'Refunded in Stripe',
-  // A chargeback open on a top-up's payment, and a dispute the customer's bank
+  // A dispute about the payment of a top-up, and one that the customer's bank
   // won.
   dispute_open: 'Payment disputed',
   dispute_lost: 'Dispute lost',
 }
 
-// attentionFilterLabel names the invoice list's attention filter
-// (?attention=), which Home's lines open. Null for a value the list
-// does not know.
+// attentionFilterLabel names the filter ?attention= of the invoice list, to
+// which Home links. It returns null for an unknown value.
 export function attentionFilterLabel(value: string): string | null {
   switch (value) {
     case 'dispute_open': return 'Top-up payment disputed'
@@ -39,25 +36,24 @@ export function attentionFilterLabel(value: string): string | null {
 }
 
 export function attentionReasonLabel(reason: string, code?: string): string {
-  // Codes that share payment_processing: the customer is on the payment
-  // page, or a charge is being confirmed with Stripe.
+  // Two cases of payment_processing: the customer is on the payment page, or
+  // Stripe is confirming a charge.
   if (code === 'payment.page_open') return 'Customer is paying'
   if (code === 'payment.charge_held') return 'Confirming payment'
-  // A failed payment the customer's bank wants them to confirm (3-D Secure):
-  // the card is not refused, the customer has to act.
+  // The card is not refused. The customer's bank wants them to confirm the
+  // payment (3-D Secure).
   if (code === 'payment.authentication_required') return 'Customer must confirm payment'
-  // A queued invoice the automatic charge can't charge now is titled by its
-  // cause, not "Payment scheduled": no Stripe key in this mode, or a key
-  // Stripe refused.
+  // An invoice that waits for its automatic charge, which cannot happen now.
+  // Name the cause, and do not say "Payment scheduled".
   if (code === 'payment.stripe_not_connected') return 'Stripe not connected'
   if (code === 'payment.stripe_key_refused') return 'Stripe key refused'
-  // An unpaid top-up past the days it can be paid for.
+  // An unpaid top-up that is too old to be paid.
   if (code === 'topup.offer_expired') return 'Offer expired'
   return REASON_LABELS[reason] ?? 'Needs attention'
 }
 
-// supportCode is the line that goes inside the notice's Details, so a
-// screenshot sent to support still names the exact case.
+// supportCodeLine is a line in the notice's Details, so that a screenshot for
+// support names the exact case.
 export function supportCodeLine(code: string | undefined): string | null {
   return code ? `Support code: ${code}` : null
 }

@@ -1,29 +1,13 @@
 import { formatRate, formatRateBare, type AuditEntry } from './api'
 import { formatCents, formatCentsBare } from './money'
 
-// Audit-log display vocabulary — the frontend half of the ADR-090 contract.
-//
-// The backend's action / resource_type wire strings are FROZEN (ADR-090 §2):
-// historical rows, the /audit-logs filter dropdowns and these maps all key on
-// them. That makes this file a MIRROR of what the Go writers emit, and a
-// mirror can drift: before this sweep, every ADR-081 membership and auth event
-// (member.joined, login, mode_changed, …) fell through to the default arm and
-// rendered as a raw dotted string like "member.joined sagar@example.com", and
-// member.removed, which signs the member out of that workspace, got no destructive
-// styling at all.
-//
-// The list below was swept from the actual .Log / .LogInTx call sites. When you
-// add a writer, add its action here. Kept separate from AuditLog.tsx so it is
-// unit-testable without mounting React.
+// The words for the audit log. The server's names for actions and things never
+// change, because old rows have them (ADR-090). If the server gets a new
+// action, add it here, or its row shows the bare name. This is not in
+// AuditLog.tsx so that it can be tested without React.
 
-/**
- * describeAction renders one audit row's headline. The actor is rendered
- * separately by the page, so these strings describe the ACTION, not who did it.
- */
-// Bulk data egress (action=export, ADR-090) names the resource that LEFT, so the
-// row reads "Exported customers (CSV)" rather than a raw wire string. The row
-// carries no resource_id — a bulk export has no single subject — so the
-// resource_type is the whole story.
+// Names for what was exported, so that the row says "Exported customers (CSV)".
+// Such a row has no single record.
 const EXPORTED_RESOURCE_LABELS: Record<string, string> = {
   customer: 'customers',
   invoice: 'invoices',
@@ -36,11 +20,11 @@ function isTopupRow(entry: AuditEntry): boolean {
   return entry.resource_type === 'invoice' && entry.metadata?.billing_reason === 'topup'
 }
 
-// Rows only earlier releases wrote on a subscription: these actions, and
-// these metadata actions of its update rows. Each reads "Recorded in an
-// earlier release": no current writer emits them, so they have no words of
-// their own. Opening the row shows its facts. A Go test refuses a writer
-// that emits one (TestSubscriptionAuditWriters_UseDomainConstants).
+// What only older releases wrote about a subscription, as an action or as the
+// metadata action of an update. Such a row says "Recorded in an earlier
+// release", and opening it shows its facts.
+// TestSubscriptionAuditWriters_UseDomainConstants fails if the server writes
+// one of these again.
 export const EARLIER_RELEASE_SUBSCRIPTION_ACTIONS = new Set([
   'activate', 'subscription.item_updated', 'subscription.net_negative_usage', 'subscription.pending_change_applied',
   'subscription.proration_failed', 'subscription.threshold_crossed', 'subscription.threshold_deferred',
@@ -51,11 +35,12 @@ export const EARLIER_RELEASE_SUBSCRIPTION_UPDATES = new Set([
   'collection_resumed', 'item_added', 'item_removed', 'trial_ended', 'trial_extended',
 ])
 
+// describeAction returns the title of a row: what was done. The page shows who
+// did it.
 export function describeAction(entry: AuditEntry): string {
   const label = entry.resource_label || ''
-  // Some audit rows carry the meaningful discriminator in metadata.action
-  // (an invoice's payment_recorded) — surface it cleanly instead of dumping
-  // the raw dotted action.
+  // Some rows say what really happened in metadata.action, such as
+  // payment_recorded.
   const metaAction = (entry.metadata?.action as string) || ''
   if (EARLIER_RELEASE_SUBSCRIPTION_ACTIONS.has(entry.action)
     || (entry.action === 'update' && entry.resource_type === 'subscription' && EARLIER_RELEASE_SUBSCRIPTION_UPDATES.has(metaAction))) {
@@ -72,21 +57,19 @@ export function describeAction(entry: AuditEntry): string {
       if (entry.resource_type === 'subscription') return `Started a customer's plan${label ? `: ${label}` : ''}`
       return `Created ${label || entry.resource_type}`
     case 'update':
-      // Sub-action discriminator for the update bucket: surface a
-      // descriptive label per metadata.action when the bucket carries
-      // a known transition. Falls through to generic "Updated X" for
-      // anything not enumerated.
+      // Words for a known metadata.action. Any other update says only "Updated
+      // X".
       if (entry.resource_type === 'invoice' && metaAction === 'marked_uncollectible') return `Marked ${label || 'invoice'} uncollectible`
       if (entry.resource_type === 'invoice' && metaAction === 'payment_recorded') return `Recorded offline payment on ${label || 'invoice'}`
       if (entry.resource_type === 'invoice' && metaAction === 'portal_pay_attempted') return `Customer paid ${label || 'invoice'} via portal`
       if (entry.resource_type === 'customer' && metaAction === 'profile_updated') return `Updated profile${label ? ` for ${label}` : ''}`
       if (entry.resource_type === 'customer' && metaAction === 'billing_profile_upserted') return `Updated billing profile${label ? ` for ${label}` : ''}`
-      // The operator-driven "send a payment-setup link" row lands in the
-      // update/customer bucket (paymentmethods.Handler). The engine-fired one
-      // (trigger finalize_no_pm) is written only by earlier releases and kept
-      // so those rows still read. Neither carries the recipient address —
-      // customer PII must not enter the append-only log (TestAudit_NoCustomerPIIInMetadata);
-      // the email outbox is the delivery record.
+      // Someone sent the customer a link to enter a card. Rows with the trigger
+      // finalize_no_pm are from older releases, where Hardcount sent it by
+      // itself. Neither has the address, because nothing can be deleted from
+      // this log and it must hold no personal data
+      // (TestAudit_NoCustomerPIIInMetadata). The address is with the sent
+      // emails.
       if (entry.resource_type === 'customer' && metaAction === 'setup_link_sent') {
         return entry.metadata?.trigger === 'finalize_no_pm'
           ? `Emailed a payment-method setup link${label ? ` to ${label}` : ''} (invoice finalized with no card on file)`
@@ -107,17 +90,17 @@ export function describeAction(entry: AuditEntry): string {
       if (entry.resource_type === 'webhook_endpoint') return `Deleted webhook endpoint`
       if (entry.resource_type === 'stripe_credentials') return `Disconnected Stripe (${(entry.metadata?.livemode as boolean) ? 'live' : 'test'})`
       return `Deleted ${label || entry.resource_type}`
-    // Only a subscription is canceled. Its label is its plan's name, or its id
-    // on a row of v0.16.1 or earlier.
+    // Only a subscription can be canceled. The label is its plan's name, or its
+    // ID in rows from v0.16.1 or older.
     case 'cancel': return `Ended a customer's plan${label ? `: ${label}` : ''}`
     case 'finalize': return `Finalized ${label || 'invoice'}`
-    // A top-up's row says so (metadata.billing_reason): it has no number, its
-    // email is its payment link, and voiding it withdraws it.
+    // The row of a top-up says so in metadata.billing_reason. It has no number,
+    // and voiding it withdraws it.
     case 'void': return isTopupRow(entry) ? 'Withdrew a top-up' : `Voided ${label || 'invoice'}`
     case 'collect': return `Collected payment on ${label || 'invoice'}`
     case 'send': return isTopupRow(entry) ? 'Emailed a top-up link' : `Emailed ${label || 'invoice'}`
     case 'refund': return `Refunded ${label || 'invoice'}`
-    // Only releases before the Retry tax button was removed wrote it.
+    // Only from older releases, which had a Retry tax button.
     case 'retry_tax': return `Retried tax on ${label || 'invoice'}`
     case 'issue': return `Issued ${label || 'credit note'}`
     case 'resolve': return `Resolved ${label || 'payment retries'}`
@@ -136,9 +119,8 @@ export function describeAction(entry: AuditEntry): string {
     case 'run': return 'Billing cycle executed'
     case 'change_plan': return `Changed plan${label ? ` for ${label}` : ''}`
 
-    // Team membership (ADR-081). resource_type is 'user'; resource_label is the
-    // person's email where one is known. Only an earlier release wrote the two
-    // invite actions.
+    // Team members (ADR-081). The label is the person's email, if it is known.
+    // The two about invites are only from an older release.
     case 'member.invited': return `Invited ${label || 'a team member'}`
     case 'member.joined':
       if (entry.metadata?.via === 'command') return `Added ${label || 'a team member'} on the server`
@@ -146,8 +128,8 @@ export function describeAction(entry: AuditEntry): string {
     case 'member.invite_revoked': return 'Revoked a team invitation'
     case 'member.removed': return 'Removed a team member'
 
-    // Dashboard auth events (ADR-011). Actor is the operator (or 'system' for a
-    // reset request, which any unauthenticated party can trigger).
+    // Signing in and out (ADR-011). Anyone can ask for a password reset, so
+    // there the actor is 'system'.
     case 'login': return 'Signed in'
     case 'logout': return 'Signed out'
     case 'mode_changed': return `Switched to ${(entry.metadata?.livemode as boolean) ? 'live' : 'test'} mode`
@@ -160,41 +142,31 @@ export function describeAction(entry: AuditEntry): string {
   }
 }
 
-// Destructive or irreversible actions — rendered with the danger accent.
-// member.removed belongs here: it strips a person's access and signs them out
-// of that workspace, which is as consequential as revoking an API key.
+// Actions that destroy something or cannot be undone, shown in red. Removing a
+// member is one, because it signs the person out at once.
 export const HIGH_SEVERITY = new Set([
   'void', 'cancel', 'delete', 'revoke', 'credit.deduction', 'refund',
   'member.removed',
 ])
 
-// Money-moving or security-relevant, but not destructive.
+// Actions about money or security that destroy nothing
 export const MEDIUM_SEVERITY = new Set([
   'finalize', 'grant', 'issue', 'credit_note.issued', 'change_plan', 'collect',
   'member.invite_revoked', 'password_reset_completed',
-  // A bulk export copies an entire tenant's customer PII / invoices / usage out
-  // of the system. It is the only READ Hardcount records at all (ADR-090 §7), and it
-  // is the row an auditor scans for — it must not render as an unaccented,
-  // routine-looking line.
+  // An export takes the data of all customers out of the system. It is the one
+  // kind of reading that is recorded, and must be easy to see (ADR-090).
   'export',
 ])
 
-/**
- * resourceLink is the "View" target for a row. Returns null when the resource
- * has no detail page — rendering a link to a route that doesn't exist would
- * land the operator on a blank screen.
- */
+/** resourceLink returns the page for a row, or null if there is none. */
 export function resourceLink(entry: AuditEntry): string | null {
-  // Guard the empty-resource_id case — some audit rows (e.g. tenant-scope
-  // events, or events written before a child resource exists) carry an
-  // empty resource_id, and rendering "View" → /customers/ would land the
-  // user on a broken page.
+  // Some rows have no ID. A link without one would go to the wrong page.
   if (!entry.resource_id) return null
   switch (entry.resource_type) {
     case 'invoice': return `/invoices/${entry.resource_id}`
     case 'customer': return `/customers/${entry.resource_id}`
-    // A subscription has no page of its own: its customer's page shows the
-    // plan. Its audit rows name the customer in metadata.
+    // A subscription has no page, so go to its customer, whose ID is in the
+    // metadata.
     case 'subscription': return typeof entry.metadata?.customer_id === 'string' && entry.metadata.customer_id ? `/customers/${entry.metadata.customer_id}` : null
     case 'plan': return `/plans/${entry.resource_id}`
     case 'meter': return `/meters/${entry.resource_id}`
@@ -202,15 +174,16 @@ export function resourceLink(entry: AuditEntry): string | null {
   }
 }
 
-// The Audit log page's two filter menus. TestAuditFilterLists_HoldEveryValueTheCodeWrites
-// (internal/arch) fails when the server writes a value a list lacks. Rows with
-// a value that only an earlier release wrote still show, with no menu entry.
+// The choices of the two filters.
+// TestAuditFilterLists_HoldEveryValueTheCodeWrites (internal/arch) fails if one
+// is missing that the server writes. Values from older releases are not
+// offered, but their rows are shown.
 export const AUDIT_RESOURCE_TYPES = [
   'customer', 'subscription', 'invoice', 'plan', 'plan_price', 'meter',
   'credit', 'credit_note', 'billing', 'payment_method',
   'api_key', 'webhook_endpoint', 'webhook_event', 'webhook_delivery',
   'stripe_credentials', 'provider_cost', 'tenant', 'user', 'setting',
-  // Only on export rows.
+  // Only for exports.
   'usage_event', 'audit_log',
 ]
 
@@ -224,12 +197,10 @@ export const AUDIT_ACTIONS = [
   'password_reset_requested', 'password_reset_completed',
 ]
 
-// auditAmount renders one *_cents metadata value. Invoice, payment, credit
-// note and credit rows record their currency beside the amount, so the amount
-// is shown in it (credit rows since ADR-129). A row that records none, such
-// as a credit row written before, is shown without a symbol, never with the
-// workspace's. A string value is a decimal per-unit rate ("0.0003" cents),
-// shown at full precision.
+// auditAmount shows an amount from the metadata. Most rows have the currency
+// beside it. Without one, as in old rows about credit, show no currency and
+// never guess. Text is a price of one unit, such as "0.0003" cents, and is
+// shown with every digit.
 export function auditAmount(value: number | string, currency: unknown): string {
   const c = typeof currency === 'string' && currency !== '' ? currency : null
   if (typeof value === 'string') return c ? formatRate(value, c) : formatRateBare(value)

@@ -1,23 +1,21 @@
 import type { QueryClient } from '@tanstack/react-query'
 
-// Every query family that renders a customer's credit balance or an
-// invoice's owed/paid state. A mutation that MOVES money — credit
-// grant/adjust, credit-note create/issue/void, a recorded payment, a
-// cancel's final invoice spending credit — must invalidate ALL of
-// them, not just its own page's list: the balance renders under
-// ['customer-balance', id] on CustomerDetail but ['credits', …] on the
-// Credits page, and neither polls, so a missed family stays stale for
-// 30s+ and reads as "the credit didn't land" — an invitation to issue
-// it twice (2026-07-21 staleness audit; every gap found was this class).
-// Omitting ids invalidates the whole family — correct and cheap, since
-// only mounted observers actually refetch.
+// invalidateMoneySurfaces loads again everything that shows a balance or what
+// is owed. Call it after every action that moves money, such as granting credit
+// or recording a payment. Each page has its own query keys and does not load by
+// itself, so a page that is forgotten shows the old balance. An operator could
+// then think that the credit is missing and grant it again.
+//
+// Without IDs it does so for all customers and invoices. Only what is on the
+// screen is loaded at once.
 export function invalidateMoneySurfaces(
   qc: QueryClient,
   opts: { customerId?: string; invoiceId?: string } = {},
 ) {
   const { customerId, invoiceId } = opts
   qc.invalidateQueries({ queryKey: customerId ? ['customer-balance', customerId] : ['customer-balance'] })
-  // The live credit read (the generated client's key, one per customer).
+  // What is left of the credit now. The generated client has its own key for
+  // that.
   qc.invalidateQueries({ predicate: q => isLiveCreditKey(q.queryKey, customerId) })
   qc.invalidateQueries({ queryKey: customerId ? ['credit-grants', customerId] : ['credit-grants'] })
   qc.invalidateQueries({ queryKey: customerId ? ['customer-overview', customerId] : ['customer-overview'] })
@@ -28,22 +26,18 @@ export function invalidateMoneySurfaces(
   qc.invalidateQueries({ queryKey: ['invoices'] })
   qc.invalidateQueries({ queryKey: ['dashboard-recent-invoices'] })
   qc.invalidateQueries({ queryKey: ['dashboard-overview'] })
-  // An invoice's paid/void state also shows in the sidebar counts, the
-  // customer's "Last invoice" and the command palette.
-  // These were missing, so after a payment or a void they kept the old state
-  // until their cache ran out and the page changed (sweep E10).
+  // The sidebar, the customer's "Last invoice" and the search show whether an
+  // invoice is paid.
   qc.invalidateQueries({ queryKey: ['layout', 'analytics-overview'] })
   qc.invalidateQueries({ queryKey: customerId ? ['last-invoice', customerId] : ['last-invoice'] })
   qc.invalidateQueries({ queryKey: ['command-palette', 'invoices'] })
-  // The customer page's upcoming invoice, which credit and payments change.
+  // The upcoming invoice on the customer's page.
   qc.invalidateQueries({ queryKey: customerId ? ['upcoming-preview', customerId] : ['upcoming-preview'] })
 }
 
-// The reads the server scopes to, or orders by, the account's default
-// currency: Home's figures (GET /v1/analytics/overview) and the credit note
-// totals (the default currency first). A Settings save that changes the
-// default currency invalidates them, so no page keeps the old currency's
-// figures.
+// invalidateDefaultCurrencyFigures loads again what depends on the account's
+// default currency: the figures on Home and the totals of credit notes. Call it
+// after that currency has changed.
 export function invalidateDefaultCurrencyFigures(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ['dashboard-overview'] })
   qc.invalidateQueries({ queryKey: ['credit-notes', 'stats'] })

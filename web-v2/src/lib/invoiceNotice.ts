@@ -1,22 +1,15 @@
-// What the invoice page shows above the invoice, and the lines inside the
-// written-off notice that depend on real state. Plain data in, plain data
-// out, so the unit tests can check every branch without rendering.
+// The notice above an invoice, and what it says.
 
 import type { SubscriptionStatus } from '@/lib/gen/schemas/subscriptionStatus'
 
-// The page shows at most one notice above the invoice (the most urgent one).
-// Two can apply:
-//   - the server's attention notice (invoice.attention), and
-//   - the written-off notice, drawn by the page for status uncollectible.
+// Show at most one notice. The server's comes first, and then that the invoice
+// was written off. For a written-off invoice the server has one only if it is
+// more important:
 //
-// On a written-off invoice the server raises attention only in three cases,
-// and each one outranks the plain "Written off" explanation:
-//   - a payment anomaly (money that doesn't reconcile, critical),
-//   - prepaid credit still spendable from the unpaid invoice (money at risk),
-//   - a payment still being confirmed, whose sentence already says the
-//     invoice is written off and warns against charging it again (offering
-//     Record payment beside it would invite recording money twice).
-// So attention wins whenever it is present.
+// - a payment does not add up
+// - the invoice gave credit that can still be used, although it was not paid
+// - a payment is still being confirmed. Record payment must not be offered
+//   beside it, or the money could be recorded twice.
 export type InvoiceNotice = 'attention' | 'written_off' | null
 
 export function pickInvoiceNotice(invoice: { status: string; attention?: unknown | null }): InvoiceNotice {
@@ -25,20 +18,19 @@ export function pickInvoiceNotice(invoice: { status: string; attention?: unknown
   return null
 }
 
-// The written-off notice's plan line. Writing an invoice off does not end
-// the plan it billed (ADR-112), so the page says whether it still bills.
+// The line about the plan. Writing off an invoice does not end the plan
+// (ADR-112), so say whether it still bills.
 export interface WrittenOffPlanLine {
   text: string
-  // Whether the line offers [Open customer]: only while the plan still
-  // bills, because that is the case where the operator may want to change
-  // it, on the customer's page.
+  // Whether to offer Open customer. Only while the plan still bills, because
+  // the operator may want to change that.
   openCustomer: boolean
 }
 
 export function writtenOffPlanLine(
   subscription: { status: SubscriptionStatus } | null | undefined,
 ): WrittenOffPlanLine | null {
-  // A one-off invoice billed no plan, so there is nothing to say.
+  // An invoice made by hand has no plan.
   if (!subscription) return null
   switch (subscription.status) {
     case 'canceled': return { text: 'The plan it billed has ended.', openCustomer: false }
@@ -46,33 +38,28 @@ export function writtenOffPlanLine(
   }
 }
 
-// The message is one sentence per line, up to two lines split on "\n": the
-// cause, then a fact that must show up front (such as the invoice email).
+// messageLines splits the message into at most two lines: the cause, and a fact
+// that must be seen at once.
 export function messageLines(message: string | undefined | null): string[] {
   return (message ?? '').split('\n').map(l => l.trim()).filter(Boolean)
 }
 
-// Where "Open in Stripe" goes for a payment: the payment in the account's
-// Stripe dashboard, under /test/ for test-mode data.
+// stripePaymentUrl is the address of a payment in the Stripe dashboard. In test
+// mode it has /test/.
 export function stripePaymentUrl(paymentIntentId: string, livemode: boolean): string {
   return `https://dashboard.stripe.com/${livemode ? '' : 'test/'}payments/${encodeURIComponent(paymentIntentId)}`
 }
 
-// What finalizing a draft does, for the confirmation before it (#1109). It
-// follows the server: invoice.Service.Finalize works its tax out
-// and issues it, and the finalize route then collects it at once through
-// billing.CollectInvoice: the card on file, or with no card the invoice by
-// email.
-//   - hasCard: whether the customer has a default card; undefined while the
-//     page has not loaded it.
-//   - hasEmail: whether the customer has an email address.
-//   - canSendEmail: whoami.smtp_configured. Without SMTP the no-card
-//     invoice email is not sent, so only true promises one.
-//   - stripeConnected: whether Stripe is connected in this mode (GET
-//     /settings/stripe has a row for it, the same test as the server's
-//     StripeClients.HasFor); undefined while not known. Without it no card
-//     can be charged and a setup link is refused (409 stripe_not_connected),
-//     so the confirmation promises neither.
+// finalizeConfirmLines says what finalizing will do: set the tax, issue the
+// invoice, and collect it at once. It charges the card or, without one, emails
+// the invoice (billing.CollectInvoice).
+//
+// - hasCard: the customer has a default card. Undefined while it loads.
+// - hasEmail: the customer has an address.
+// - canSendEmail: the server has SMTP. Promise an email only if this is true.
+// - stripeConnected: Stripe is connected in this mode. Without it, no card can
+//   be charged and no link to enter one can be sent (409 stripe_not_connected),
+//   so promise neither. Undefined while it loads.
 export function finalizeConfirmLines(o: {
   stripeConnected: boolean | undefined
   hasCard: boolean | undefined
@@ -107,10 +94,9 @@ export function finalizeConfirmLines(o: {
   return lines
 }
 
-// sendConfirm: the New invoice dialog's Save & send button and its
-// confirmation. It promises an email only when the customer has an address
-// and the server can send (canSendEmail: whoami.smtp_configured; undefined
-// while loading). Otherwise the button finalizes only, and says so.
+// sendConfirm is the button and the question for Save & send. It promises an
+// email only if the customer has an address and the server can send one.
+// Otherwise it says that the invoice is only finalized.
 export function sendConfirm(o: {
   email: string | undefined
   canSendEmail: boolean | undefined
@@ -126,8 +112,7 @@ export function sendConfirm(o: {
   })
   if (!o.email) return finalizeOnly('The customer has no email address, so the invoice is not emailed.')
   if (o.canSendEmail === false) {
-    // finalizeConfirmLines already says the server can't send email for a
-    // card-less customer with Stripe connected; say it once.
+    // finalizeConfirmLines already says so in this case.
     const said = o.stripeConnected === true && o.hasCard === false
     return finalizeOnly(said ? null : "Email isn't set up on this server, so the invoice is not emailed.")
   }
@@ -137,16 +122,15 @@ export function sendConfirm(o: {
   }
 }
 
-// record_stripe_refund names a refund made in Stripe that the notice's own
-// buttons act on (StripeRefundActions). The generic action row leaves it out,
-// so no button shows twice or disabled.
+// genericActions leaves out record_stripe_refund, which has its own buttons
+// (StripeRefundActions). Otherwise it would be there twice.
 
 export function genericActions<T extends { code: string }>(actions: readonly T[] | undefined | null): T[] {
   return (actions ?? []).filter(a => a.code !== 'record_stripe_refund')
 }
 
-// dueByShown: the notice's "Due by" line, except on an open chargeback,
-// whose message already names the date and time to respond by.
+// dueByShown says whether to show "Due by". Not for an open dispute, because
+// its message has the date.
 export function dueByShown(att: { reason: string; due_by?: string | null }): boolean {
   return !!att.due_by && att.reason !== 'dispute_open'
 }

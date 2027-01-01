@@ -1,13 +1,5 @@
-// downloadServerCSV hits a server-side streaming CSV endpoint
-// (/v1/exports/*.csv) and triggers a browser download. Used for
-// "all rows" exports where the dataset is too large to load
-// client-side. The dashboard rides cookie auth (credentials:
-// 'include'); SDK callers can use the underlying URL directly with
-// a Bearer header.
-//
-// The endpoint sets Content-Disposition with a timestamped filename;
-// the browser respects that, so we don't need to set `download` on
-// the anchor — but we do for older browsers that ignore the header.
+// downloadServerCSV saves a file that the server writes (/v1/exports/*.csv),
+// with all rows. The name is the one that the server sends, or defaultFilename.
 export async function downloadServerCSV(path: string, defaultFilename: string): Promise<void> {
   const API_BASE = (window as { __HARDCOUNT_API_BASE?: string }).__HARDCOUNT_API_BASE || ''
   const url = `${API_BASE}${path}`
@@ -16,7 +8,7 @@ export async function downloadServerCSV(path: string, defaultFilename: string): 
     const text = await res.text().catch(() => res.statusText)
     throw new Error(`Export failed (${res.status}): ${text}`)
   }
-  // Honour the server's filename if present.
+  // Use the server's name, if there is one.
   let filename = defaultFilename
   const cd = res.headers.get('Content-Disposition') || ''
   const match = /filename="([^"]+)"/.exec(cd)
@@ -32,27 +24,17 @@ export async function downloadServerCSV(path: string, defaultFilename: string): 
   URL.revokeObjectURL(blobUrl)
 }
 
-// csvSafeCell neutralizes spreadsheet formula injection. Excel, Google Sheets and
-// LibreOffice EXECUTE a cell whose first character is = + - @ (or a leading TAB /
-// CR), so a customer-controlled value like `=HYPERLINK("http://evil","click")` or
-// `@SUM(...)` runs when the operator opens the export. CSV quoting does not save
-// you — the parser strips the quotes before the formula engine sees the cell.
-// Prefixing with a single quote forces the value to render as literal text.
+// csvSafeCell stops a cell from being run as a formula. A spreadsheet runs a
+// cell that starts with = + - or @, or with a tab or a line break. A customer
+// could have such a name, and the operator opens the file. A ' in front makes
+// it plain text. Quotes around it do not help.
 //
-// The property being protected: the CSV is the artifact an operator hands an
-// AUDITOR. A file that executes code when opened is not evidence. Customer
-// display names flow into these exports, so the payload is one API call away.
+// A number stays as it is. As text, a negative amount would be missing from
+// every sum. A cell that starts with a tab is never taken for a number,
+// although Number("\t5") is 5.
 //
-// The numeric escape hatch is deliberate: a cell that IS a number ("-1250",
-// "+3.5", "1e3") is not a formula in any sense that matters — Excel renders it as
-// that number either way — and blanket-prefixing would turn every negative amount
-// in a finance export into TEXT, silently breaking SUM() on the columns operators
-// reconcile with. Leading TAB/CR are excluded from that escape hatch because
-// Number() TRIMS whitespace — Number("\t5") is 5 — so a tab-prefixed cell would
-// otherwise slip through un-neutralized.
-// (The Go exporter is stricter — it prefixes any leading formula char — because
-// it applies csvSafe only to columns it KNOWS are free text, so it never sees a
-// number. Here the builder is generic over string cells and has no such type.)
+// The server puts ' in front of numbers too, but only in columns that hold
+// text.
 const CSV_FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r']
 
 export function csvSafeCell(value: string): string {

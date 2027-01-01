@@ -1,54 +1,46 @@
-// The "now" every relative value on the dashboard is measured from: "2h ago",
-// "due in 3 days", "day 12 of 30", a rolling 30-day window.
+// The current time, for everything that is counted from it, such as "2h ago" or
+// "due in 3 days".
 //
-// EffectiveNow is a branded number that only the constructor below makes,
-// and every helper in this file requires one. A page therefore cannot measure
-// from "now" without saying which now it means:
-//   - for a record, take it from useNowFor or useNowResolver (hooks/useNow),
-//     which answer with real time, or undefined while the record loads; draw
-//     nothing counted from now while it is undefined;
-//   - wallClockNow() marks a surface that is real time on purpose: the audit
-//     log, the email and webhook outbox, API keys.
-// The no-restricted-syntax rule in eslint.config.js bans a bare Date.now() or
-// new Date() in display code, so nothing goes around the constructors.
+// Every function here wants an EffectiveNow, and only wallClockNow makes one.
+// So a page has to decide where it comes from:
+//
+// - For a record, use useNowFor or useNowResolver (hooks/useNow). They return
+//   undefined while the record loads. Show nothing that depends on the time
+//   until then.
+// - Where there is no record to wait for, such as in the audit log or for API
+//   keys, use wallClockNow().
+//
+// eslint.config.js forbids Date.now() and new Date() elsewhere.
 
 declare const EFFECTIVE_NOW: unique symbol
 
-// EffectiveNow is epoch milliseconds. Arithmetic works, because it is a
-// number; a bare number does not assign to it.
+// Milliseconds since 1970. It can be used as a number, but a plain number
+// cannot be used for it.
 export type EffectiveNow = number & { readonly [EFFECTIVE_NOW]: true }
 
-// wallClockNow is real time.
+// wallClockNow returns the real time.
 export function wallClockNow(): EffectiveNow {
   // eslint-disable-next-line no-restricted-syntax -- this IS the wall-clock seam
   return Date.now() as EffectiveNow
 }
 
-// ---------------------------------------------------------------------------
-// Primitives — the arithmetic every formatter shares. Site-specific wording
-// (CostDashboard's weeks/months) builds on these so it
-// keeps its copy while still requiring an anchor.
-// ---------------------------------------------------------------------------
+// The parts for other texts, such as the weeks and months in CostDashboard
 
-// sinceMs is `now - iso` (positive when iso is in the past). NaN if iso is
-// unparseable — callers that render user copy should guard.
+// sinceMs is how long ago a time was. It is NaN for one that it cannot read, so
+// check that before showing it.
 export function sinceMs(iso: string, now: EffectiveNow): number {
   return now - new Date(iso).getTime()
 }
 
-// untilMs is `iso - now` (positive when iso is in the future).
+// untilMs is how long it is until a time.
 export function untilMs(iso: string, now: EffectiveNow): number {
   return new Date(iso).getTime() - now
 }
 
-// ---------------------------------------------------------------------------
-// Canonical helpers
-// ---------------------------------------------------------------------------
+// The texts for most places
 
-// timeAgo renders "just now / Nm ago / Nh ago / Nd ago" (day-granularity tail).
-// Canonical replacement for the byte-identical api.ts formatRelativeTime and
-// InvoiceAttention formatRelative. NaN-safe (→ '') and clamped at 0 so a
-// slightly-future timestamp reads "just now" rather than a negative age.
+// timeAgo returns "just now", "5m ago", "2h ago" or "3d ago". A time slightly
+// in the future is "just now", and one that it cannot read gives ''.
 export function timeAgo(iso: string, now: EffectiveNow): string {
   const t = new Date(iso).getTime()
   if (Number.isNaN(t)) return ''
@@ -62,12 +54,9 @@ export function timeAgo(iso: string, now: EffectiveNow): string {
   return `${days}d ago`
 }
 
-// timeUntil is timeAgo's future-tense twin for timestamps that are
-// EXPECTED to be ahead of now (retry schedules). Rendering a
-// future instant through timeAgo clamps to "just now" — a failed
-// webhook delivery with next_retry_at 4h out read "next retry just
-// now" for the whole 4 hours. Past inputs (dispatcher lag) collapse
-// to "imminently" rather than lying with an age.
+// timeUntil is for a time that should be in the future, such as the next try.
+// timeAgo would say "just now" for it. If it has passed, it says "imminently",
+// because the try is late and not done.
 export function timeUntil(iso: string, now: EffectiveNow): string {
   const t = new Date(iso).getTime()
   if (Number.isNaN(t)) return ''
@@ -82,20 +71,16 @@ export function timeUntil(iso: string, now: EffectiveNow): string {
   return `in ${days}d`
 }
 
-// isOlderThan gates "since X ago" badges: true when iso predates `now` by more
-// than thresholdMs. NaN iso → false (don't gate on garbage).
+// isOlderThan says whether a time is longer ago than thresholdMs. It is false
+// for one that it cannot read.
 export function isOlderThan(iso: string, thresholdMs: number, now: EffectiveNow): boolean {
   const t = new Date(iso).getTime()
   if (Number.isNaN(t)) return false
   return now - t > thresholdMs
 }
 
-// rollingWindow returns the {from, to} ISO bounds of a trailing N-day window
-// that INCLUDES the anchor — a "last 7/30/90d" usage query.
-//
-// `to` is one millisecond past the anchor because the usage and margin queries
-// treat `to` as exclusive (`timestamp < to`), so an event stamped at the
-// anchor itself stays in the window.
+// rollingWindow returns the start and end of the last days, up to now. The end
+// is a millisecond later, because the server leaves out the end itself.
 export function rollingWindow(days: number, now: EffectiveNow): { from: string; to: string } {
   return {
     from: new Date(now - days * 86_400_000).toISOString(),

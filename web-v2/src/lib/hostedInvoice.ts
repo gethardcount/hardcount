@@ -1,6 +1,5 @@
-// Customer-facing copy for the public (hosted) invoice page. The customer is
-// not an operator: they never see a server message or an error code, only
-// what happened and what they can do.
+// The texts of the customer's invoice page. They say what happened and what the
+// customer can do. Never show a message or a code from the server.
 
 import { invoicePaymentInFlight } from './invoiceTerminal'
 
@@ -14,7 +13,7 @@ export interface HostedTotalsInput {
   amount_paid_cents: number
 }
 
-// A credit note as the hosted payload sends it (hostedinvoice.viewCreditNote).
+// A credit note as the server sends it (hostedinvoice.viewCreditNote).
 export interface HostedCreditNote {
   number: string
   amount_cents: number
@@ -27,13 +26,10 @@ export interface HostedCreditNote {
 
 export type HostedTotalRow = 'subtotal' | 'discount' | 'tax' | 'total' | 'credits' | 'paid'
 
-// hostedTotalRows lists the rows above the final amount line. A row only
-// appears when it says something new: an invoice with no discount, tax,
-// credit or payment showed "Subtotal", "Total" and "Amount due" as three
-// identical figures.
-//
-// A credit note issued before payment comes off the total too, so it brings
-// the total back (its own row is drawn from the credit notes).
+// hostedTotalRows returns the rows above the last amount. A row is there only
+// if it says something new. Without tax, discount, credit or payment, the
+// subtotal, the total and the amount due would all be the same. A credit note
+// from before the payment lowers the amount due, so then the total is shown.
 export function hostedTotalRows(inv: HostedTotalsInput, creditNotes: readonly HostedCreditNote[] = []): HostedTotalRow[] {
   const adjusted = inv.discount_cents > 0 || inv.tax_amount_cents > 0
   const settled = inv.credits_applied_cents > 0 || inv.amount_paid_cents > 0 || creditNotes.some(cn => cn.before_payment)
@@ -49,10 +45,10 @@ export function hostedTotalRows(inv: HostedTotalsInput, creditNotes: readonly Ho
   return rows
 }
 
-// creditNoteBackText says where an after-payment credit note's money went,
-// in the customer's words: "$20.00 refunded to your card · $5.00 added to
-// your account credit". Only settled parts come from the server. The note of
-// a dispute the customer's bank won says the bank returned it.
+// creditNoteBackText says where the money of a credit note went: "$20.00
+// refunded to your card · $5.00 added to your account credit". The server sends
+// only the parts that are done. After a dispute that the customer's bank won,
+// it says that the bank returned it.
 export function creditNoteBackText(cn: HostedCreditNote, money: (cents: number) => string): string {
   const parts: string[] = []
   if (cn.refunded_cents) parts.push(`${money(cn.refunded_cents)} refunded to your card`)
@@ -62,9 +58,8 @@ export function creditNoteBackText(cn: HostedCreditNote, money: (cents: number) 
   return parts.join(' · ')
 }
 
-// HostedSubject is what the page is about, in the customer's words. A top-up
-// is an offer to buy credit until it is paid; paid, it is an invoice; and
-// one withdrawn unpaid stays an offer, with no number and nothing owed.
+// What the page is about. A top-up is an offer until it is paid, and then an
+// invoice. Withdrawn, it stays an offer, and nothing is owed.
 export type HostedSubject = 'invoice' | 'offer' | 'withdrawn_offer'
 
 export function hostedSubject(status: string, isTopup: boolean): HostedSubject {
@@ -72,13 +67,13 @@ export function hostedSubject(status: string, isTopup: boolean): HostedSubject {
   return status === 'voided' ? 'withdrawn_offer' : 'offer'
 }
 
-// thing is the subject's noun inside a sentence: "this invoice", "this offer".
+// thing is the word inside a sentence: "this invoice" or "this offer".
 function thing(subject: HostedSubject): string {
   return subject === 'invoice' ? 'invoice' : 'offer'
 }
 
-// hostedHeading is the page's one heading, and its title: nothing about an
-// invoice until there is one, and no blank number.
+// hostedHeading is the heading and the title of the page. An offer has no
+// number, so it must not say "Invoice".
 export function hostedHeading(subject: HostedSubject, invoiceNumber: string): string {
   switch (subject) {
     case 'offer': return 'Buy prepaid credit'
@@ -87,44 +82,43 @@ export function hostedHeading(subject: HostedSubject, invoiceNumber: string): st
   }
 }
 
-// offerSentence is what the customer buys and pays, on an unpaid top-up, with
-// the tax in the price when it has some: "You pay $120.00 ($100.00 plus
-// $20.00 VAT)."
+// offerSentence says what the customer pays and gets, with the tax if there is
+// some: "You pay $120.00 ($100.00 plus $20.00 VAT)."
 export function offerSentence(pay: string, credit: string, tax?: { net: string, amount: string, name: string }): string {
   const price = tax ? `${pay} (${tax.net} plus ${tax.amount} ${tax.name})` : pay
   return `You pay ${price}. You get ${credit} of credit, added to your account as soon as your payment goes through.`
 }
 
-// withdrawnSentence is the whole story of a top-up withdrawn unpaid.
+// withdrawnSentence is all there is to say about an offer that was withdrawn.
 export function withdrawnSentence(seller: string): string {
   return `This offer was withdrawn by ${seller || 'the seller'}.`
 }
 
-// testModeNotice tells the customer a test-mode page takes no real money.
+// testModeNotice says that no real money is taken.
 export function testModeNotice(subject: HostedSubject): string {
   return `Test mode — this ${thing(subject)} is a test and no real payment will be collected.`
 }
 
-// partyHeading heads the customer's block: an offer bills no one.
+// partyHeading is the heading over the customer's name. An offer is not a bill.
 export function partyHeading(subject: HostedSubject): string {
   return subject === 'invoice' ? 'Bill to' : 'For'
 }
 
-// hostedHasPdf: a top-up has no document until it is paid (the server
-// refuses its PDF too).
+// hostedHasPdf is false for a top-up until it is paid. The server refuses its
+// PDF too.
 export function hostedHasPdf(subject: HostedSubject): boolean {
   return subject === 'invoice'
 }
 
-// showsPaymentCheck is whether the page tells the customer about an unresolved
-// payment. A voided invoice says nothing of one: it is no longer owed, and a
-// charge that succeeds on it is refunded, never "nothing further".
+// showsPaymentCheck says whether to tell the customer that a payment is still
+// being checked. Not on a voided invoice. Nothing is owed on it, and a payment
+// that works after all is refunded.
 export function showsPaymentCheck(inv: { status?: string | null; payment_status?: string }): boolean {
   return inv.status !== 'voided' && invoicePaymentInFlight({ ...inv, amount_due_cents: 0, currency: '' })
 }
 
-// paymentCheckCopy is what the page says in place of Pay while a payment is
-// unresolved.
+// paymentCheckCopy is the text in place of the Pay button while a payment is
+// being checked.
 export function paymentCheckCopy(subject: HostedSubject = 'invoice'): { title: string; body: string } {
   return {
     title: `We're checking a recent payment for this ${thing(subject)}`,
@@ -132,10 +126,9 @@ export function paymentCheckCopy(subject: HostedSubject = 'invoice'): { title: s
   }
 }
 
-// payErrorCopy maps a failed "Pay" request to what the customer reads.
-// `seller` is the company name, or "" when the tenant has not set one.
-// A 409 with any other code means the invoice changed or a payment is
-// already in flight: paying again is what the server is protecting against.
+// payErrorCopy is the text when Pay fails. seller is empty if there is no
+// company name. Any other 409 means that the invoice has changed or is being
+// paid, so do not ask the customer to pay again.
 export function payErrorCopy(code: string | undefined, seller: string, status = 0, subject: HostedSubject = 'invoice'): string {
   const it = thing(subject)
   const who = seller || `the sender of this ${it}`
@@ -148,11 +141,10 @@ export function payErrorCopy(code: string | undefined, seller: string, status = 
       return `Online payment isn't available for this ${it}. Contact ${who} to pay another way.`
     case 'not_payable':
       return `This ${it} can no longer be paid online. Refresh the page to see its current status.`
-    // Stripe refused the amount as below its minimum charge: no card can pay
-    // it, so "try again" would be false.
+    // Stripe takes no amount this small, so trying again does not help.
     case 'amount_below_minimum':
       return `This amount is below the minimum for a card payment, so it can\u2019t be paid online. Contact ${who} to pay another way.`
-    // A page opened before the offer's 60 days were up.
+    // The page was open when the offer expired, after 60 days.
     case 'topup_too_old':
       return expiredCopy(who)
     case 'invalid_state':
@@ -162,12 +154,10 @@ export function payErrorCopy(code: string | undefined, seller: string, status = 
   }
 }
 
-// payUnavailableCopy is the line shown in place of the Pay button when the
-// invoice is owed but can't be paid online: a usage invoice, which the
-// customer's prepaid credit pays (the invoice email says the same); an offer is past its 60 days to
-// be paid; or (any other reason) the seller has no payment provider
-// connected or the server has no address for Stripe to send the customer
-// back to. The copy names no setting: the customer can't change one.
+// payUnavailableCopy is the text in place of the Pay button for an invoice that
+// is owed but cannot be paid here: credit pays it, the offer is older than 60
+// days, or something is not set up on the seller's side. In the last case do
+// not say what, because the customer cannot change it.
 export function payUnavailableCopy(seller: string, reason?: string, subject: HostedSubject = 'invoice'): string {
   const it = thing(subject)
   const who = seller || `the sender of this ${it}`
@@ -180,9 +170,8 @@ function expiredCopy(who: string): string {
   return `This offer has expired, so it can\u2019t be paid. Contact ${who} for a new one.`
 }
 
-// loadErrorCopy is the page shown when the link does not resolve. A 404 is
-// the common case (a mistyped or rotated link); anything else is a fault on
-// our side the customer can retry.
+// loadErrorCopy is the text when the page cannot be shown. A 404 means a wrong
+// or replaced link. For anything else, the customer can try again.
 export function loadErrorCopy(status: number): { title: string; body: string } {
   if (status === 404) {
     return {

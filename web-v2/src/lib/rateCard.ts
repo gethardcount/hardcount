@@ -1,17 +1,13 @@
-// A plan's usage prices as a rate card: per meter, one label spread across
-// columns (token_type on an AI plan: input, output, cache_read …) and the
-// other labels as row headings (model, context_tier). An AI plan's 125 prices
-// read as about 30 rows instead of 125 stacked blocks.
+// Puts a plan's prices into a table, one for each meter. One label makes the
+// columns, such as token_type with input and output. The other labels name the
+// rows, such as the model. So 125 prices become about 30 rows.
 //
-// The column label is chosen among the labels every price of the meter
-// carries with 2 to 8 values (more would not fit as columns): the one with
-// the fewest values, then the one giving the fewest rows, then the first
-// seen. A
-// label that would put two prices in one cell, or leave one cell per row,
-// can't be the columns. With none left there is no card, and the caller lists
-// the prices one per row. So does a meter that would give a single row (two
-// or three prices read fine as a list). Orders follow the prices' own order,
-// so a price list's model order is kept.
+// The label for the columns must be on every price of the meter, with 2 to 8
+// values. Take the one with the fewest values, then the one with the fewest
+// rows, then the first. A label is no good if two prices would be in one cell,
+// or if each row would have only one cell. Without such a label, or with only
+// one row, there is no table, and the caller lists the prices. The order stays
+// as in the prices.
 
 export interface RateCardRow<P> {
   labels: Record<string, string>
@@ -66,13 +62,14 @@ function pivot<P extends { dimension_match?: Record<string, string> | null }>(pr
     if (row.cells[col] !== undefined) return null
     row.cells[col] = p
   }
-  // One cell per row is a list in disguise; one row is a short list.
+  // With one cell in each row it is only a list. With one row it is too short
+  // for a table.
   if (rows.length === prices.length || rows.length < 2) return null
   return { rowKeys, columnKey, columns, rows }
 }
 
-// rowMatches is the card's search: a row matches when any of its labels, or
-// the meter name, contains every word typed (case-insensitive).
+// rowMatches says whether a row fits the search: every word must be in its
+// labels or in the meter's name. Capitals make no difference.
 export function rowMatches(labels: Record<string, string>, meterName: string, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (words.length === 0) return true

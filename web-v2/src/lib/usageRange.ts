@@ -1,19 +1,9 @@
-// Window presets for the Usage Events page.
+// The time that the Usage Events page shows. It starts with the last 30 days,
+// because the totals count every event in that time, and for all events ever
+// that is slow. All time can still be chosen.
 //
-// The page defaults to a BOUNDED window because its stat cards are a
-// server-side aggregate over everything in scope: unfiltered, that scanned the
-// tenant's entire event history on every page load. Two constraints shape the
-// design:
-//
-//   - 'all' must stay reachable. Bounding the default is a performance change;
-//     removing the ability to ask "ever" would be a product regression.
-//   - There must be exactly ONE answer to "what range am I looking at?".
-//     'custom' is a distinct mode rather than a pair of pickers sitting beside
-//     an active preset, because two live controls for one question leave the
-//     operator unable to tell which is in force.
-//
-// The resolution is a pure function of (range, custom dates, today) so it can
-// be tested without a DOM or a clock.
+// 'custom' is a choice of its own. With two date boxes beside an active choice,
+// nobody would know which of them counts.
 
 import { civilDateAgo, endOfDayInTZ, startOfDayInTZ } from './dates'
 
@@ -31,24 +21,20 @@ export const RANGES: Record<RangeKey, { label: string; amount: number; unit: 'da
 export const RANGE_KEYS = Object.keys(RANGES) as RangeKey[]
 export const DEFAULT_RANGE: RangeKey = '30d'
 
-// parseRange coerces an untrusted URL value. An unknown ?range= must land on
-// the bounded default, never on 'all' — a typo'd URL should not silently
-// reinstate the full-history scan this module exists to prevent.
+// parseRange reads the choice from the address. An unknown one becomes the
+// default and never 'all', which is slow.
 export function parseRange(raw: string | null | undefined): RangeKey {
   return raw && (RANGE_KEYS as string[]).includes(raw) ? (raw as RangeKey) : DEFAULT_RANGE
 }
 
 export interface Window {
-  from: string // yyyy-mm-dd, '' means unbounded
-  to: string // yyyy-mm-dd, '' means "until now"
+  from: string // yyyy-mm-dd, or '' for no start
+  to: string // yyyy-mm-dd, or '' for up to now
 }
 
-// resolveWindow maps a range to the civil dates actually queried. `civilAgo` is
-// injected so this stays pure: the page passes the tenant-TZ helper, tests pass
-// a fixed one.
-//
-// A preset sets only `from` and leaves `to` open, so the window tracks forward
-// as time passes rather than freezing at the moment the page loaded.
+// resolveWindow returns the days for a choice. All but 'custom' leave the end
+// open, so new events are shown too. civilAgo is passed in, so that a test can
+// use fixed days.
 export function resolveWindow(
   range: RangeKey,
   custom: Window,
@@ -60,11 +46,9 @@ export function resolveWindow(
   return { from: civilAgo(amount, unit), to: '' }
 }
 
-// windowQueryBounds is the window the page actually sends: the range's civil
-// dates turned into UTC instants at the start and end of day in `timezone`.
-// '' means unbounded. The zone is an explicit argument so the page's memo can
-// depend on it: a Settings save that changes the zone recomputes the bounds
-// (a New York tenant's "last 30 days" starts at 04:00Z, not 00:00Z).
+// windowQueryBounds turns these days into times in UTC for the server, or ''
+// without a limit. They are days in timezone. It must be passed, so that the
+// page works them out again when the account's zone changes.
 export function windowQueryBounds(
   range: RangeKey,
   custom: Window,
@@ -79,12 +63,8 @@ export function windowQueryBounds(
   }
 }
 
-// rangeCaption names the window the stat cards cover. Without it, an operator
-// landing on the 30-day default reads a smaller "Total Events" than they saw
-// last week and has no way to tell a filter from missing data.
-//
-// 'custom' reads back the actual dates rather than the word "custom", which
-// would say nothing.
+// rangeCaption says which time the totals cover. Otherwise an operator could
+// think that events are missing. For 'custom' it names the dates.
 export function rangeCaption(range: RangeKey, window: Window): string {
   if (range === 'all') return 'Totals across all time'
   if (range !== 'custom') return `Totals for the ${RANGES[range].label.replace(/^Last /, 'last ')}`
@@ -94,15 +74,11 @@ export function rangeCaption(range: RangeKey, window: Window): string {
   return 'Totals across all time'
 }
 
-// usageEmptyKind tells an empty Usage Events page apart: nothing has ever
-// arrived ("none-yet"), or the window or filters hide what did ("no-match").
-// The page opens on Last 30 days, so the empty window alone proves nothing:
-// a new workspace and one whose events are all older look the same.
-//
-// `anyEver` answers "does this workspace have any event at all?" (a one-row
-// unfiltered request); null while unknown. "No events match" is true of any
-// empty page, so it is the answer whenever "none yet" is not proven, including
-// when that check failed.
+// usageEmptyKind says why the list is empty: "none-yet" if there never was an
+// event, and "no-match" if the time or the filters hide them. anyEver says
+// whether there is any event at all, and is null while that is not known or
+// could not be loaded. Then it is "no-match", which is true of every empty
+// list.
 export function usageEmptyKind(
   range: RangeKey,
   filters: { customer?: string; meter?: string; dim?: string },
@@ -110,15 +86,14 @@ export function usageEmptyKind(
 ): 'none-yet' | 'no-match' {
   const filtered = !!(filters.customer || filters.meter || filters.dim)
   if (filtered) return 'no-match'
-  // All time with no filters: the empty list is itself the proof.
+  // Without any limit, an empty list means that there are none.
   if (range === 'all') return 'none-yet'
   return anyEver === false ? 'none-yet' : 'no-match'
 }
 
-// needsAnyEventCheck: the one-row "any events ever?" request is only worth
-// sending when its answer can change the empty state: a time window with no
-// other filters. With a customer, meter or dimension filter the page says
-// "No events match" either way, and Clear filters leads to All time.
+// needsAnyEventCheck says whether to ask if there is any event at all. That is
+// only useful with a time and no other filter. With a filter it is "no-match"
+// anyway.
 export function needsAnyEventCheck(
   range: RangeKey,
   filters: { customer?: string; meter?: string; dim?: string },
@@ -126,13 +101,12 @@ export function needsAnyEventCheck(
   return range !== 'all' && !(filters.customer || filters.meter || filters.dim)
 }
 
-// The server export (GET /v1/exports/usage-events.csv) streams every
-// matching row, with event ids and ISO 8601 timestamps, but one file covers
-// at most 366 days. usageExportWindow picks the civil dates to send: the
-// page's window, or its last 365 days when the window is longer or open
-// ("All time"). 365 stays a day under the server's limit, so no time zone's
-// clock changes can take a window over it. `clamped` says the file starts later than the page's window, so the
-// page can say so instead of handing over a file that looks complete.
+// usageExportWindow returns the days for the CSV file (GET
+// /v1/exports/usage-events.csv). The server allows at most 366 days in one
+// file. For a longer time, or one without a start, take the last 365. That is
+// one day less than allowed, so that a change to summer time cannot make it too
+// long. clamped is true if the file starts later than the page does, and the
+// page then says so.
 export const EXPORT_MAX_DAYS = 365
 
 export function usageExportWindow(window: Window, today: string): { from: string; to: string; clamped: boolean } {
@@ -147,10 +121,10 @@ function civilAddDays(date: string, n: number): string {
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10)
 }
 
-// parseDimensionFilter checks the dimension box before it reaches the URL:
-// "key=value" pairs separated by commas, the syntax the server accepts. A
-// half-typed "model" used to be sent on every keystroke and swapped the
-// whole page for a load error.
+// parseDimensionFilter checks the text of the label filter before it is used:
+// pairs such as "key=value", with commas between them. The server would refuse
+// half of a pair, and the page would show an error while the operator is still
+// typing.
 export function parseDimensionFilter(raw: string): { ok: true; value: string } | { ok: false; error: string } {
   const trimmed = raw.trim()
   if (trimmed === '') return { ok: true, value: '' }

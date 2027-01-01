@@ -6,9 +6,8 @@ import { reportUnauthorized } from './sessionEnd'
 import { getCurrencySymbol } from './money'
 import { parseRetryAfter } from './rateLimitRetry'
 import type { EmailSettingsStatus } from './emailSettings'
-// These wire types are GENERATED from api/openapi.yaml, so they cannot
-// drift from the server. Type-only imports, so no runtime cycle with gen/
-// (whose client delegates back to apiRequest here).
+// Made from api/openapi.yaml, so they are always like the server. Import only
+// types from gen/, because its code imports this file.
 import type { PriceList } from './gen/schemas/priceList'
 import type { APIKey } from './gen/schemas/aPIKey'
 import type { APIKeyCreated } from './gen/schemas/aPIKeyCreated'
@@ -26,26 +25,22 @@ import type { ListUnpricedUsage200 } from './gen/schemas/listUnpricedUsage200'
 
 const API_BASE = '/v1'
 
-// ApiError carries the structured pieces of a Hardcount error envelope so callers
-// can route the message to the right UI surface. `field` identifies the single
-// offending input (backed by the envelope's `param` slot); `code` is the
-// stable business-rule code (e.g. billing_setup_incomplete) for switching on
-// specific failure modes.
+// ApiError is an error that the server sent. field is the input that is wrong.
+// code is the fixed name of the error, such as billing_setup_incomplete. Check
+// the code and not the message.
 export class ApiError extends Error {
   status: number
   field?: string
   code?: string
   requestId?: string
-  // method is the request's HTTP method. A POST that got no answer, or a bare
-  // 5xx, may still have taken effect; a GET did nothing (lib/errorCopy
-  // outcomeUnknown).
+  // The HTTP method. A POST without a clear answer may still have worked. A GET
+  // never changes anything (outcomeUnknown in lib/errorCopy).
   method?: string
-  // retryAfterMs is the response's Retry-After, in milliseconds, when it
-  // sent a readable one (a 429 does). lib/rateLimitRetry waits that long.
+  // How long to wait, from Retry-After, in milliseconds. A 429 has it
+  // (lib/rateLimitRetry).
   retryAfterMs?: number
-  // replayed is true when the server sent the stored answer of an earlier
-  // request with the same Idempotency-Key (the Idempotent-Replayed header).
-  // That request has ended, so what it did can be read back now.
+  // True if this is the stored answer to an earlier request with the same
+  // Idempotency-Key. That request has ended, so what it did can be read now.
   replayed?: boolean
   constructor(message: string, status: number, opts?: { field?: string; code?: string; requestId?: string; method?: string; retryAfterMs?: number; replayed?: boolean }) {
     super(message)
@@ -78,25 +73,13 @@ function humanizeError(msg: string): string {
   return msg
 }
 
-// apiRequest is the shared fetch wrapper for all Hardcount API calls. The
-// dashboard rides an httpOnly session cookie (minted via
-// POST /v1/auth/login from the operator's email + password). The cookie
-// attaches automatically via `credentials: 'include'` — no Authorization
-// header, no credential in JS-reachable storage. SDK / curl callers
-// reach the same endpoints with a Bearer header instead, which the
-// server's RequireCaller accepts as a fallback when the cookie is
-// missing.
-// DEFAULT_REQUEST_TIMEOUT_MS bounds every API call. A request that never
-// receives a response — a stalled dev proxy, a reset/half-open connection, a
-// wedged upstream — must NOT leave the UI spinning forever. We abort after
-// this window so React Query surfaces a recoverable error instead of an
-// infinite loading state. Set above the backend's 35s WriteTimeout (and its
-// 30s per-route middleware timeout) so the server's own error wins when the
-// backend is merely slow.
+// How long a request may take. Without a limit, a request that never gets an
+// answer would show a spinner for ever. It is longer than the server's own
+// limits (30s, and 35s for writing), so that a slow server can still send its
+// own error.
 const DEFAULT_REQUEST_TIMEOUT_MS = 40_000
 
-// fetchWithTimeout wraps fetch with an AbortController so a hung request fails
-// fast instead of pending indefinitely. Used by every API + file call.
+// fetchWithTimeout is fetch with that limit. Use it for every request.
 export async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -111,9 +94,8 @@ export async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs
         { code: 'timeout', method },
       )
     }
-    // fetch rejects with a TypeError when no response arrives ("Failed to
-    // fetch"). Carrying the method lets the error toast tell an action that
-    // may have gone through from a load that did nothing.
+    // fetch throws a TypeError if there is no answer. Keep the method, so that
+    // the message can say whether something may have changed.
     if (e instanceof TypeError) {
       throw new ApiError(e.message, 0, { code: 'network', method })
     }
@@ -123,6 +105,8 @@ export async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs
   }
 }
 
+// apiRequest sends a request to the API. The browser adds the session cookie,
+// which JavaScript cannot read. Other clients send an API key instead.
 export async function apiRequest<T>(method: string, path: string, body?: unknown, opts?: { idempotencyKey?: string }): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -138,29 +122,28 @@ export async function apiRequest<T>(method: string, path: string, body?: unknown
     body: body ? JSON.stringify(body) : undefined,
   })
 
-  // Record every observed request_id so "Report an issue" carries the most
-  // recent trace handle even when the user's last request succeeded.
+  // Remember the ID of every request, for "Report an issue". The last one may
+  // have worked.
   const headerRequestId = res.headers.get('Hardcount-Request-Id') || ''
   if (headerRequestId) setLastRequestId(headerRequestId)
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: { message: res.statusText } }))
-    // Stripe-style envelope: { error: { type, code, message, param, request_id } }
-    // param carries the offending field name for 422/409 responses. Older
-    // string-shape errors ({ error: "..." }) fall back to the raw message.
+    // The error is { error: { type, code, message, param, request_id } }, and
+    // param names the wrong field. It can also be only a text ({ error: "..."
+    // }).
     const detail = typeof err.error === 'object' ? err.error : null
     const raw = typeof err.error === 'string' ? err.error : (detail?.message || `HTTP ${res.status}`)
     const requestId = detail?.request_id || headerRequestId || undefined
     if (requestId) setLastRequestId(requestId)
-    // A 401 may mean the session ended; the auth provider checks and, if
-    // so, sends the operator to sign-in (lib/sessionEnd).
+    // The session may have ended. The auth provider checks that and goes to the
+    // sign-in (lib/sessionEnd).
     if (res.status === 401) reportUnauthorized(path)
     throw new ApiError(humanizeError(raw), res.status, {
       field: detail?.param || undefined,
       code: detail?.code || undefined,
-      // Prefer request_id from the Stripe-style envelope; fall back to the
-      // Hardcount-Request-Id header so errors that bypass the JSON writer (502s,
-      // plain-text proxy errors) still carry a traceable ID to the toast.
+      // From the error, or from the header if it has none. An error that our
+      // server did not write, such as a 502, then still has an ID.
       requestId,
       method: method.toUpperCase(),
       retryAfterMs: parseRetryAfter(res.headers.get('Retry-After')),
@@ -168,25 +151,23 @@ export async function apiRequest<T>(method: string, path: string, body?: unknown
     })
   }
 
-  // 204 No Content / 205 Reset Content have no body — parsing as JSON would
-  // throw SyntaxError and trip the caller's onError. Callers that use
-  // apiRequest<void> expect undefined here.
+  // These have no body, and reading one as JSON would throw.
   if (res.status === 204 || res.status === 205) {
     return undefined as T
   }
   return res.json()
 }
 
-// Every list route pages one way: limit (1-100, default 50) and offset in,
-// { data, total } out (docs/api-surface.md, "Lists").
+// Every list route takes limit (1 to 100, default 50) and offset, and returns
+// data and total (docs/api-surface.md, "Lists").
 export type ListPage<T> = { data: T[]; total: number }
 
-// LIST_PAGE_MAX is the largest page the API serves.
+// The most rows that a list route sends.
 const LIST_PAGE_MAX = 100
 
-// listAll reads every page of a list route. A picker, a lookup map or a
-// table that shows the whole set needs every row: one page would silently
-// drop the rest.
+// listAll reads every page of a list. Use it where all rows are needed, such as
+// in a picker. With one page, the rest would be missing and nobody would see
+// it.
 export async function listAll<T>(path: string, query?: Record<string, string>): Promise<ListPage<T>> {
   const data: T[] = []
   for (let offset = 0; ; offset += LIST_PAGE_MAX) {
@@ -199,8 +180,7 @@ export async function listAll<T>(path: string, query?: Record<string, string>): 
   }
 }
 
-// listByIds reads the rows with these ids through a list route's `ids`
-// filter, at most LIST_PAGE_MAX ids per request.
+// listByIds reads the rows with these IDs, 100 in each request.
 async function listByIds<T>(path: string, ids: string[]): Promise<ListPage<T>> {
   const data: T[] = []
   for (let i = 0; i < ids.length; i += LIST_PAGE_MAX) {
@@ -215,7 +195,7 @@ export const api = {
   // Customers
   listCustomers: (params?: string) =>
     apiRequest<{ data: Customer[]; total: number }>('GET', `/customers${params ? '?' + params : ''}`),
-  // Any number of customers by id (the list's ids filter, 100 per request).
+  // Any number of customers, 100 in each request.
   listCustomersByIds: (ids: string[]) => listByIds<Customer>('/customers', ids),
   getCustomer: (id: string) =>
     apiRequest<Customer>('GET', `/customers/${id}`),
@@ -246,7 +226,7 @@ export const api = {
     return apiRequest<CustomerUsage>('GET', `/customers/${customerId}/usage${q ? '?' + q : ''}`)
   },
   listPlans: () => listAll<Plan>('/plans'),
-  // used is only on this endpoint, not the list.
+  // Only this has used, and not the list.
   getPlan: (id: string) =>
     apiRequest<PlanDetail>('GET', `/plans/${id}`),
   createPlan: (data: { code: string; name: string; currency: string; prices?: PriceInput[] }) =>
@@ -254,10 +234,10 @@ export const api = {
   updatePlan: (id: string, data: Partial<{ name: string; status: string; default_for_new_customers: boolean }>) =>
     apiRequest<PlanDetail>('PATCH', `/plans/${id}`, data),
 
-  // A plan's usage prices (ADR-130). On a plan no subscription has used, a
-  // write applies at once (effective "now"); on a used plan, from each
-  // subscriber's next billing period ("next_period"), or from now when
-  // effective is "from_now". A removal sends it in the query.
+  // The prices of a plan (ADR-130). If no subscription has used the plan, a
+  // change counts at once ("now"). Otherwise it counts from each customer's
+  // next billing period ("next_period"), or at once with effective "from_now".
+  // Removing a price sends that in the query.
   addPlanPrice: (planId: string, data: PriceInput & { effective?: 'from_now' }) =>
     apiRequest<PriceWrite>('POST', `/plans/${planId}/prices`, data),
   updatePlanPrice: (planId: string, priceId: string, data: PriceShape & { effective?: 'from_now' }) =>
@@ -270,10 +250,10 @@ export const api = {
     apiRequest<{ data: Invoice[]; total: number }>('GET', `/invoices${params ? '?' + params : ''}`),
   getInvoice: (id: string) =>
     apiRequest<{ invoice: Invoice; line_items: LineItem[] }>('GET', `/invoices/${id}`),
-  // Creates a one-off draft invoice with its lines, which don't change after.
-  // The billing window is now when omitted; omitted terms are the account's.
-  // The key is required, as for createCreditNote: a retry sent with the same
-  // key gets the first invoice back instead of a second one.
+  // Makes a draft with its lines, which cannot be changed later. Without a
+  // period it is now, and without terms they are the account's. The key is
+  // required. A second try with it returns the first invoice and makes no
+  // other.
   createInvoice: (data: {
     customer_id: string
     currency?: string
@@ -287,33 +267,29 @@ export const api = {
     apiRequest<Invoice>('POST', `/invoices/${id}/finalize`),
   voidInvoice: (id: string) =>
     apiRequest<Invoice>('POST', `/invoices/${id}/void`),
-  // recordOfflineInvoicePayment marks an unpaid (or uncollectible)
-  // invoice as paid based on out-of-band collection. Stripe-parity:
-  // paid_out_of_band=true on /v1/invoices/{id}/pay. note is a free-
-  // form operator memo (cheque number, wire ref, etc).
+  // Records money that came another way, such as a cheque. It works for an
+  // unpaid or a written-off invoice. note is for the operator.
   recordOfflineInvoicePayment: (id: string, data: { note?: string }) =>
     apiRequest<Invoice>('POST', `/invoices/${id}/record-payment`, data),
   rotateInvoicePublicToken: (id: string) =>
     apiRequest<Invoice>('POST', `/invoices/${id}/rotate-public-token`),
   collectPayment: (id: string) =>
     apiRequest<Invoice>('POST', `/invoices/${id}/collect`),
-  // additionalEmails tri-state (ADR-082): undefined → server CCs the
-  // customer's stored additional_emails; [] → primary only; list →
-  // exact override.
+  // Without additionalEmails, the server uses the customer's saved ones. An
+  // empty list means only the main address (ADR-082).
   sendInvoiceEmail: (invoiceId: string, email: string, additionalEmails?: string[]) =>
     apiRequest<{ status: string }>('POST', `/invoices/${invoiceId}/send`,
       additionalEmails === undefined ? { email } : { email, additional_emails: additionalEmails }),
 
-  // Credit-note document email (ADR-082 rider) — same recipient contract.
+  // Emails a credit note. additionalEmails works as above.
   sendCreditNoteEmail: (creditNoteId: string, email: string, additionalEmails?: string[]) =>
     apiRequest<{ status: string }>('POST', `/credit-notes/${creditNoteId}/send`,
       additionalEmails === undefined ? { email } : { email, additional_emails: additionalEmails }),
   getPaymentTimeline: (invoiceId: string) =>
     apiRequest<{ events: TimelineEvent[]; degraded: string[]; truncated: boolean }>('GET', `/invoices/${invoiceId}/payment-timeline`),
 
-  // Operator-side payment-method management (PCI SAQ-A; card capture
-  // stays in Stripe-hosted iframe via setup-session, never on operator's
-  // dashboard). Industry parity: Chargebee, Lago, Orb.
+  // The customer's cards. A card is always entered on Stripe's page and never
+  // here.
   listCustomerPaymentMethods: (customerId: string) =>
     listAll<CustomerPaymentMethod>(`/customers/${customerId}/payment-methods`),
   setDefaultCustomerPaymentMethod: (customerId: string, pmId: string) =>
@@ -322,27 +298,22 @@ export const api = {
     apiRequest<CustomerPaymentMethod>('DELETE', `/customers/${customerId}/payment-methods/${pmId}`),
   createCustomerSetupSession: (customerId: string, returnUrl?: string) =>
     apiRequest<{ url: string; session_id: string }>('POST', `/customers/${customerId}/payment-methods/setup-session`, returnUrl ? { return_url: returnUrl } : {}),
-  // Operator-initiated "send setup link via email" — primary path
-  // (matches Stripe Send Payment Method + Chargebee Request Payment
-  // Method). Mints the session and dispatches the email atomically;
-  // the dashboard never sees the URL. Optional `note` is a free-form
-  // operator message that prefaces the email body.
+  // Emails the customer a link to enter a card. The link is not returned. note
+  // is put before the text.
   sendCustomerSetupEmail: (customerId: string, note?: string) =>
     apiRequest<{ to: string; subject: string }>('POST', `/customers/${customerId}/payment-methods/send-setup-email`, note ? { note } : {}),
 
-  // Credits
-  // balance: only the balances that are out (zero or less) or low (below
-  // the account's low-balance setting).
+  // Credits. balance chooses only those that are used up ("out") or under the
+  // account's limit ("low").
   listBalances: (balance?: ListCreditBalancesBalance) =>
     listAll<CreditBalance>('/credits/balances', balance ? { balance } : undefined),
-  // How many balances a filter picks, without their rows.
+  // How many balances match, without the rows.
   listBalanceTotal: (query: string) =>
     apiRequest<{ data: CreditBalance[]; total: number }>('GET', `/credits/balances?${query}&limit=1`),
-  // One balance per currency the customer holds credit in (ADR-129).
+  // One balance for each currency in which the customer has credit (ADR-129).
   getBalance: (customerId: string) =>
     apiRequest<{ data: CreditBalance[] }>('GET', `/credits/balance/${customerId}`),
-  // Burndown: per-grant granted/drawn/remaining + kind subtotals — the
-  // commit-drawdown answer without reconstructing it from the raw ledger.
+  // Each grant with what was given, used and left, and totals for each kind.
   listCreditGrants: (customerId: string, includeExhausted = false) =>
     apiRequest<CreditGrantsResponse>('GET', `/credits/grants/${customerId}${includeExhausted ? '?include_exhausted=true' : ''}`),
   grantCredits: (data: { customer_id: string; currency: string; amount_cents: number; description: string; expires_at?: string; grant_kind?: 'promotional' }, idempotencyKey?: string) =>
@@ -360,22 +331,17 @@ export const api = {
     return apiRequest<{ data: CreditLedgerEntry[]; total: number }>('GET', `/credits/ledger/${customerId}${q ? '?' + q : ''}`)
   },
 
-  // Customer Detail — composed per-customer view (formerly /customer-portal,
-  // renamed away from the ADR-051 removed self-serve portal's name).
-  // Unknown/cross-tenant customer ids now 404 instead of a 200 empty shell.
+  // Everything for the customer's page in one answer. Unknown customers give a
+  // 404.
   customerOverview: (customerId: string) =>
     apiRequest<CustomerOverview>('GET', `/customers/${customerId}/overview`),
 
   // Usage
   listUsageEvents: (params?: string) =>
     apiRequest<{ data: UsageEvent[]; total: number }>('GET', `/usage-events${params ? '?' + params : ''}`),
-  // Server-side aggregate that powers the /usage page's stat cards +
-  // "Usage by Meter" breakdown. Same filter qs as listUsageEvents (drop
-  // limit/offset — the whole point is the unbounded total). All numeric
-  // fields except total_events arrive as decimal strings (NUMERIC(38,12)
-  // per ADR-005) so fractional GPU-hours and partial tokens round-trip
-  // without precision loss; coerce via Number()/parseFloat() for display
-  // only. See internal/usage/store.go (Aggregate type).
+  // The totals for the Usage page. It takes the filters of listUsageEvents but
+  // no page, so it counts everything. Quantities are text, to keep every digit.
+  // Make them numbers only to show them.
   aggregateUsageEvents: (params?: string) =>
     apiRequest<UsageEventsAggregate>(
       'GET',
@@ -389,8 +355,8 @@ export const api = {
   // Subscription detail
   getSubscription: (id: string) =>
     apiRequest<Subscription>('GET', `/subscriptions/${id}`),
-  // Estimates the customer's next invoice from the usage so far. For another
-  // window, use customer usage with from and to.
+  // Estimates the customer's next invoice from the usage so far. For other
+  // dates, use the customer's usage with from and to.
   createInvoicePreview: (data: { customer_id: string }) =>
     apiRequest<InvoicePreview>('POST', '/invoices/create_preview', data),
 
@@ -400,8 +366,8 @@ export const api = {
   upsertBillingProfile: (customerId: string, data: Partial<BillingProfile>) =>
     apiRequest<BillingProfile>('PUT', `/customers/${customerId}/billing-profile`, data),
 
-  // Settings → Email: read-only server email setup, and a test send to the
-  // signed-in member (dashboard session only).
+  // The server's email setup, which cannot be changed here, and a test email to
+  // the signed-in user. An API key cannot use them.
   getEmailSettings: () =>
     apiRequest<EmailSettingsStatus>('GET', '/settings/email'),
   sendTestEmail: () =>
@@ -411,71 +377,63 @@ export const api = {
   listAllCreditNotes: (query: Record<string, string>) => listAll<CreditNote>('/credit-notes', query),
   listInvoicesByIds: (ids: string[]) => listByIds<Invoice>('/invoices', ids),
   listCreditNotes: (params?: string) => apiRequest<ListPage<CreditNote>>('GET', `/credit-notes${params ? '?' + params : ''}`),
-  // Every credit note of one invoice.
+  // Every credit note of an invoice.
   listInvoiceCreditNotes: (invoiceId: string) => listAll<CreditNote>('/credit-notes', { invoice_id: invoiceId }),
-  // Every note's count and the issued notes' money per currency, from the
-  // server: the list is a page of at most 100 rows and cannot be the source.
+  // The number of all notes, and the money of the issued ones for each
+  // currency. The list has at most 100 notes, so it cannot give these.
   getCreditNoteStats: () => apiRequest<CreditNoteStats>('GET', '/credit-notes/stats'),
-  // Records a refund made in Stripe outside Hardcount as a credit note
-  // (ADR-134). The amount and the reason come from the refund.
-  // The key is required: a retry sent with the same key gets the first
-  // request's answer instead of a second note.
+  // Records a refund that someone made in Stripe (ADR-134). The amount and the
+  // reason come from that refund. The key is required. A second try with it
+  // returns the first answer and makes no other note.
   createCreditNote: (data: {
     invoice_id: string
     stripe_refund_id: string
   }, idempotencyKey: string) => apiRequest<CreditNote>('POST', '/credit-notes', data, { idempotencyKey }),
   retryCreditNoteRefund: (id: string) => apiRequest<CreditNote>('POST', `/credit-notes/${id}/retry-refund`),
 
-  // Built-in price lists, and plans made from them.
+  // Ready-made price lists, and plans made from them.
   listPriceLists: () => listAll<PriceList>('/price-lists'),
   createPlanFromPriceList: (key: string, body: CreatePlanFromPriceListBody) =>
     apiRequest<PlanDetail>('POST', `/price-lists/${key}/plans`, body),
 
-  // Update prices: the preview writes nothing; the update applies the
-  // preview whose fingerprint it sends.
+  // The preview changes nothing. The update does exactly what the preview with
+  // that fingerprint showed.
   previewPlanPriceUpdate: (id: string, body: { markup_percent: string; providers: string[] }) =>
     apiRequest<UpdatePricesPreview>('POST', `/plans/${id}/update-prices/preview`, body),
   updatePlanPrices: (id: string, body: { markup_percent: string; providers: string[]; fingerprint: string; effective?: 'from_now' }) =>
     apiRequest<UpdatePricesPreview>('POST', `/plans/${id}/update-prices`, body),
 
-  // Audit Log. total stops counting at 10,001: above 10,000 it means "more
-  // than 10,000".
+  // Audit log. total stops at 10,001, which means "more than 10,000".
   listAuditLog: (params?: string) => apiRequest<ListPage<AuditEntry>>('GET', `/audit-log${params ? '?' + params : ''}`),
 
   // Webhooks
   listWebhookEndpoints: () => listAll<WebhookEndpoint>('/webhook-endpoints/endpoints'),
   getWebhookEndpoint: (id: string) => apiRequest<WebhookEndpoint>('GET', `/webhook-endpoints/endpoints/${id}`),
   createWebhookEndpoint: (data: { url: string; description?: string; events?: string[] }) => apiRequest<{ endpoint: WebhookEndpoint; secret: string }>('POST', '/webhook-endpoints/endpoints', data),
-  // PATCH mutates url/description/events/active WITHOUT rotating the
-  // signing secret (delete+recreate was the only mutation path before,
-  // forcing a receiver redeploy).
+  // Changes an endpoint and keeps its secret, so the receiver has nothing to
+  // change.
   updateWebhookEndpoint: (id: string, data: { url?: string; description?: string; events?: string[]; active?: boolean }) =>
     apiRequest<WebhookEndpoint>('PATCH', `/webhook-endpoints/endpoints/${id}`, data),
   deleteWebhookEndpoint: (id: string) => apiRequest<{ status: string }>('DELETE', `/webhook-endpoints/endpoints/${id}`),
   rotateWebhookSecret: (id: string) => apiRequest<{ secret: string; secondary_valid_until?: string }>('POST', `/webhook-endpoints/endpoints/${id}/rotate-secret`),
-  // Endpoint drill-down: one page of ONE receiver's delivery history
-  // (newest first), each row naming the business fact it carried
-  // (event_type). An unknown id 404s instead of rendering an empty-but-
-  // healthy-looking history.
+  // A page of the deliveries to one endpoint, newest first, each with the type
+  // of its event. An unknown ID gives a 404.
   listWebhookEndpointDeliveries: (id: string, page: { limit: number; offset: number }) =>
     apiRequest<ListPage<EndpointDelivery>>('GET', `/webhook-endpoints/endpoints/${id}/deliveries?limit=${page.limit}&offset=${page.offset}`),
-  // Single-receiver replay (Stripe "Resend" / GitHub "Redeliver" unit):
-  // re-sends one delivery's event to THAT endpoint only. The event-wide
-  // replay fans out to every subscriber — wrong tool after fixing one
-  // broken receiver, since it sprays duplicates at the healthy ones.
+  // Sends one delivery again, only to this endpoint. Sending the event again
+  // would go to every endpoint, also to those that already have it.
   replayWebhookDelivery: (endpointId: string, deliveryId: string) =>
     apiRequest<{ event_id: string; replay_of: string; delivery_id: string; status: string }>(
       'POST',
       `/webhook-endpoints/endpoints/${endpointId}/deliveries/${deliveryId}/replay`,
     ),
-  // One page of the events, newest first, each with its customer and where
-  // its deliveries stand.
+  // A page of the events, newest first, each with its customer and the state of
+  // its deliveries.
   listWebhookEvents: (page: { limit: number; offset: number }) =>
     apiRequest<ListPage<WebhookEvent>>('GET', `/webhook-endpoints/events?limit=${page.limit}&offset=${page.offset}`),
 
-  // Replay returns the freshly-cloned event so the UI can highlight it;
-  // deliveries-list returns the full per-attempt timeline for the expand-row
-  // diff view.
+  // Sends an event again to every endpoint that wants it. The server makes a
+  // copy and returns its ID, so that the page can mark it.
   replayWebhookEventV2: (id: string) =>
     apiRequest<{ event_id: string; replay_of: string; status: string }>(
       'POST',
@@ -490,10 +448,10 @@ export const api = {
   // Analytics
   getAnalyticsOverview: (period?: string) =>
     apiRequest<AnalyticsOverview>('GET', `/analytics/overview${period ? `?period=${period}` : ''}`),
-  // Provider cost rates: the whole table.
+  // Every provider cost rate.
   listProviderCosts: () => listAll<ProviderCostRate>('/provider-costs'),
 
-  // Home's list of usage no price bills, the last 30 days.
+  // The usage of the last 30 days that no price bills, for Home.
   listUnpricedUsage: () => apiRequest<ListUnpricedUsage200>('GET', '/usage/unpriced'),
 
   // API Keys
@@ -507,29 +465,26 @@ export const api = {
       expires_in_seconds !== undefined ? { expires_in_seconds } : undefined,
     ),
 
-  // Stripe credentials (per-tenant). Secrets post once here; the server keeps
-  // them encrypted and only returns last4 + verify status. Deleting a row
-  // revokes that mode entirely.
+  // The account's Stripe keys. The server encrypts them and never sends them
+  // back, only how they end and whether they work. Deleting them disconnects
+  // Stripe for that mode.
   listStripeCredentials: () => apiRequest<{ data: StripeProviderCredentials[] }>('GET', '/settings/stripe'),
   connectStripe: (data: { livemode: boolean; secret_key: string; publishable_key: string; webhook_secret?: string }) =>
     apiRequest<StripeProviderCredentials>('POST', '/settings/stripe', data),
   deleteStripeCredentials: (mode: 'live' | 'test') =>
     apiRequest<void>('DELETE', `/settings/stripe/${mode}`),
-  // Second half of two-step setup: tenant connects API keys first, registers
-  // the webhook endpoint in Stripe, then returns with the whsec_ secret.
-  // Updates only the webhook secret on an existing row — no re-verify of the
-  // API key, no need to re-paste secret/publishable.
+  // Saves only the webhook secret. It comes later, because Stripe shows it only
+  // after the webhook is entered there.
   setStripeWebhookSecret: (mode: 'live' | 'test', webhook_secret: string) =>
     apiRequest<StripeProviderCredentials>('PATCH', `/settings/stripe/${mode}/webhook`, { webhook_secret }),
 
 }
 
 // Types
-// SentEmail mirrors a single email_outbox row surfaced on the customer
-// detail page's "Sent emails" section (Stripe shape). 30-day window,
-// newest first, invoice-scoped customer-facing email types only
-// (invoice / payment_receipt / payment_failed / credit_note / topup_offer, and the
-// older payment_setup_request / dunning_warning / dunning_escalation).
+//
+// SentEmail is an email to a customer, for "Sent emails" on their page: about
+// an invoice, in the last 30 days, newest first. payment_setup_request,
+// dunning_warning and dunning_escalation are from older releases.
 export interface SentEmail {
   id: string
   email_type: string
@@ -546,19 +501,18 @@ export interface Customer {
   external_id: string
   display_name: string
   email: string
-  // CC'd on billing emails (invoices, receipts, credit notes,
-  // payment-issue notices). ADR-082.
+  // Get a copy of every billing email (ADR-082).
   additional_emails?: string[]
   status: string
-  // Whether GET /v1/gate refuses the customer once their credit is used up.
+  // Whether GET /v1/gate refuses the customer when their credit is used up.
   stop_when_credit_runs_out: boolean
-  // The plan of the customer's active subscription; null when none.
+  // The plan of the active subscription, or null.
   plan_id: string | null
   created_at: string
 }
 
-// Present while the subscription's billing is failing. Every billing run
-// tries it again.
+// Is there only while the billing of the subscription fails. Every billing run
+// tries again.
 export interface BillingFailure {
   last_error: string
   failed_at: string
@@ -569,31 +523,26 @@ export interface Subscription {
   billing_failure?: BillingFailure
   display_name: string
   customer_id: string
-  // plan_id is absent only on a canceled subscription an earlier release
-  // left with no plan.
+  // Missing only on a canceled subscription from an older release.
   plan_id?: string
   status: SubscriptionStatus
   current_billing_period_start?: string
   current_billing_period_end?: string
-  // Backend-authored inclusive period range ("Jun 1 – Jun 30"), rendered in the
-  // org billing TZ (ADR-077). Use this verbatim for period-range labels — do
-  // NOT recompute from the half-open start/end, which would duplicate the Go
-  // inclusive-day logic. Subscriptions carry no per-sub timezone; a sub renders
-  // in the one org timezone (= the live tenant setting), so auxiliary date
-  // labels can pass undefined to formatCivil* and fall back to the tenant TZ.
+  // The period as text, with its last day ("Jun 1 – Jun 30"), in the account's
+  // zone (ADR-077). Show this. Do not work it out from the start and end,
+  // because the end is the start of the next period.
   current_billing_period_display?: string
-  // started_at is when the customer went onto the plan.
+  // When the customer started on the plan.
   started_at?: string
   canceled_at?: string
   created_at: string
 }
 
-// Attention surface — the unified "this invoice needs operator
-// attention" payload computed server-side. See ADR-009. Field shapes
-// mirror the Go domain.Attention struct one-for-one.
+// What an invoice needs someone to do. The server works it out (ADR-009). The
+// fields are those of domain.Attention.
 export type AttentionSeverity = 'info' | 'warning' | 'critical'
 
-// The attention codes are the generated types: one list, the spec's.
+// These codes come from api/openapi.yaml.
 export interface AttentionActionItem {
   code: AttentionAction
   label?: string
@@ -604,28 +553,23 @@ export interface AttentionActionItem {
 export interface InvoiceAttention {
   severity: AttentionSeverity
   reason: AttentionReason
-  // One sentence per line, up to two lines split on "\n": the cause, then
-  // a fact that must show up front, such as the invoice email.
+  // At most two lines, with "\n" between them: the cause, and a fact that must
+  // be seen at once, such as an email that was sent.
   message: string
   actions?: AttentionActionItem[]
-  // Open dotted code (e.g. "payment.declined"). Stable but
-  // extensible — new codes ship without contract bump.
+  // The exact case, such as "payment.declined". New ones can be added at any
+  // time.
   code?: string
-  // Hardcount's own classification context — operator-safe, our framing.
-  // Disclosed under "Detail" when present. Empty when the headline +
-  // typed code + actions cover everything an operator needs.
+  // More about it in our words, shown under "Detail". Empty if the rest is
+  // enough.
   detail?: string
-  // Raw upstream payload from a third-party provider (Stripe's
-  // last_payment_error). Disclosed under "Provider response". Populated
-  // ONLY when we actually called the provider and received a response.
-  // ADR-025.
+  // Exactly what the provider answered, such as Stripe's last_payment_error,
+  // shown under "Provider response". Empty if it was not asked or did not
+  // answer (ADR-025).
   provider_response?: string
-  // ISO timestamp marking when the condition started; operators triage
-  // by age.
+  // When it began.
   since?: string
-  // ISO timestamp of the invoice's payment deadline (mirrors
-  // invoice.due_at). The engine does not act on this date by itself; it's
-  // a customer-facing "pay by" line.
+  // The invoice's due date. Nothing happens by itself on that day.
   due_by?: string
 }
 
@@ -649,9 +593,7 @@ export interface Invoice {
   tax_transaction_id?: string
   tax_reverse_charge?: boolean
   tax_exempt_reason?: string
-  // attention is the unified "needs operator attention" surface,
-  // computed server-side from payment_status / due_at. Omitted entirely when
-  // the invoice is healthy. See ADR-009.
+  // Is there only if someone has to act. The server works it out (ADR-009).
   attention?: InvoiceAttention
   total_amount_cents: number
   amount_due_cents: number
@@ -659,33 +601,30 @@ export interface Invoice {
   credits_applied_cents: number
   billing_period_start: string
   billing_period_end: string
-  // Inclusive last-day period string ("Jun 1, 2028 – Jun 30, 2028"), authored
-  // by the backend in the invoice's billing TZ (ADR-058 / ADR-074). Render
-  // verbatim; do NOT recompute from the half-open start/end. Empty/omitted for
-  // one-off invoices.
+  // The period as text, with its last day ("Jun 1, 2028 – Jun 30, 2028"), in
+  // the invoice's zone (ADR-058). Show this. Do not work it out from the start
+  // and end, because the end is the start of the next period. Empty for an
+  // invoice without a period.
   billing_period_display?: string
-  // The IANA TZ the invoice's period boundaries are anchored in — the org
-  // billing timezone resolved and DENORMALIZED onto the invoice at issue
-  // (ADR-077), so an issued invoice's dates stay fixed even if the org later
-  // changes its timezone. Pass to formatCivil* for any per-line period the
-  // backend doesn't author (the line-item "Covers …" note); empty for
-  // ad-hoc/legacy invoices → helpers fall back to the live tenant TZ.
+  // The zone of the invoice's dates. It is saved with the invoice, so the dates
+  // stay when the account's zone changes (ADR-077). Pass it to
+  // formatCivilPeriod for the period of a line. If it is empty, the account's
+  // zone is used.
   billing_timezone?: string
   stripe_payment_intent_id?: string
-  // The payment a payment anomaly is about (ADR-068); the notice's
-  // "Open in Stripe" opens it.
+  // The payment that needs a review (ADR-068). "Open in Stripe" in the notice
+  // opens it.
   payment_anomaly_payment_intent_id?: string
   last_payment_error?: string
   issued_at?: string
   due_at?: string
   voided_at?: string
   paid_at?: string
-  // invoice_emailed_at: Hardcount emailed the customer this invoice itself,
-  // because no card could pay it. Set by the finalize, so the finalize
-  // response carries it. The operator's Email invoice does not set it.
+  // When Hardcount sent the invoice by itself, because no card could pay it.
+  // The answer to finalizing already has it. Email invoice does not set it.
   invoice_emailed_at?: string
-  // public_token is populated at finalize. Drafts and pre-addendum
-  // finalized invoices (migrated-in but never rotated) carry empty.
+  // Set when the invoice is finalized. Empty on a draft, and on some old
+  // invoices.
   public_token?: string
   created_at: string
 }
@@ -694,22 +633,19 @@ export interface LineItem {
   id: string
   line_type: string
   description: string
-  // The exact quantity as a decimal string ("3", "1.5"). Render with
+  // The exact quantity as text, such as "3" or "1.5". Show it with
   // formatLineQuantity.
   quantity: string
-  // Full-precision per-unit price in decimal cents (e.g. "0.3" = $0.003).
-  // Server-side display value (ADR-054): the stamped NOMINAL configured rate
-  // on flat usage lines, falling back to amount_cents ÷ quantity only when no
-  // nominal rate is stamped — so on flat lines it deliberately may differ from
-  // amount ÷ quantity. Render with formatRate so sub-cent rates don't collapse
-  // to "$0.00".
+  // The exact price of one unit in cents, as text: "0.3" is $0.003. It is the
+  // price from the plan, if the line has one, and otherwise the amount divided
+  // by the quantity. So it may not be exactly amount ÷ quantity (ADR-054). Show
+  // it with formatRate, because rounded to cents it would be $0.00.
   unit_amount_decimal: string
-  // Meter the usage line was rated from. Stamped by the billing engine on
-  // usage lines only; absent on base-fee and add-on lines.
-  // Carries the drill-down from a disputed line back to the events behind it.
+  // The meter of a usage line, for the link to its events. Other lines have
+  // none.
   meter_id?: string
-  // Meter unit stamped on usage lines ("tokens", …) — drives the per-1M
-  // display convention on invoice surfaces (priceDisplay.invoiceLineRate).
+  // The unit of the meter, such as "tokens". With it, a price can be shown for
+  // 1M (invoiceLineRate in priceDisplay).
   meter_unit?: string
   amount_cents: number
   total_amount_cents: number
@@ -717,30 +653,27 @@ export interface LineItem {
   tax_rate?: number
   tax_jurisdiction?: string
   tax_code?: string
-  // tax_reason is the Stripe-canonical structured taxability_reason
-  // (e.g. "standard_rated", "reverse_charge", "not_collecting",
-  // "customer_exempt"), or one of Hardcount's own: "paid_from_prepaid_credit"
-  // on a usage line, "prepaid_credit_purchase" on a credit purchase line made
-  // by v0.12.0 or earlier. Otherwise empty. The dashboard shows a small badge
-  // for non-trivial values; see taxReasonLabel in lib/taxReasons.ts.
+  // Why the line has the tax it has. It is Stripe's word, such as
+  // "standard_rated" or "reverse_charge", or one of ours:
+  // "paid_from_prepaid_credit" on a usage line, and "prepaid_credit_purchase"
+  // on a credit purchase from v0.12.0 or older. Otherwise it is empty.
+  // taxReasonLabel in lib/taxReasons.ts makes the badge.
   tax_reason?: string
   currency: string
-  // The period the line covers. A base-fee line an earlier release billed
-  // in advance covers the period after its invoice's. When null, the line
-  // covers the invoice's billing_period_start/end.
+  // The period of the line. If it is null, it is the invoice's. An older
+  // release billed the base fee in advance, so that line has the period after
+  // the invoice's.
   billing_period_start?: string | null
   billing_period_end?: string | null
 }
 
 export interface TimelineEvent {
-  // Stable per-row key from the backend (outbox/attempt/CN row
-  // ids; deterministic synthetics for lifecycle rows). Composite
-  // timestamp keys collided once same-instant rows existed (ADR-104).
+  // The key of the row. Do not use the time, because two rows can have the same
+  // (ADR-104).
   id?: string
   timestamp: string
-  // The row's source, such as `lifecycle`, `payment` or `email`. Kept as a
-  // string so the renderer can default-case unknown sources rather than
-  // hiding them.
+  // Where the row comes from, such as `lifecycle`, `payment` or `email`. It is
+  // a string, so that an unknown one is still shown.
   source: string
   event_type: string
   status: string
@@ -749,13 +682,11 @@ export interface TimelineEvent {
   amount_cents?: number
   currency?: string
   payment_intent_id?: string
-  // Sub-line rendered beneath the row description. Used today by
-  // invoice.paid for the payment instrument ("via Visa •••• 4242");
-  // event types may add their own contextual detail later.
-  // ADR-020.
+  // A second line of text. invoice.paid has the card here ("via Visa ••••
+  // 4242", ADR-020).
   detail?: string
-  // The row in the words of the activity line standard (ADR-128). The
-  // invoice timeline always sends it; <ActivityList> renders it.
+  // The row in the words of the activity (ADR-128). ActivityList shows it, and
+  // an invoice always has it.
   line?: ActivityLine
 }
 
@@ -765,17 +696,15 @@ export interface CreditBalance {
   total_granted: number
   total_used: number
   total_expired: number
-  // Commit credit revoked with its refunded invoice, and credit an
-  // operator deducted.
-  // granted = used + expired + revoked + deducted + balance.
+  // Credit taken back with a refunded invoice, and credit that an operator
+  // deducted. granted = used + expired + revoked + deducted + balance.
   total_revoked: number
   total_deducted: number
-  // The currency of this balance. Each ledger row stores its own currency,
-  // and a customer with credit in two currencies has two balances (ADR-129).
+  // A customer with credit in two currencies has two balances (ADR-129).
   currency: string
 }
 
-// Per-grant burndown row (commit/promo drawdown surfaces, 2026-07-06).
+// A grant: what was given and what became of it.
 export interface CreditGrantSummary {
   id: string
   entry_type: string
@@ -785,10 +714,9 @@ export interface CreditGrantSummary {
   amount_cents: number
   consumed_cents: number
   remaining_cents: number
-  // Parts of consumed_cents no invoice used: expired_cents ran out of time;
-  // revoked_cents was commit credit revoked when its invoice was
-  // refunded by a credit note; deducted_cents an operator deducted.
-  // used = consumed - expired - revoked - deducted.
+  // The parts of consumed_cents that paid for nothing: credit that expired, was
+  // taken back when a credit note refunded its invoice, or was deducted by an
+  // operator. used = consumed - expired - revoked - deducted.
   expired_cents: number
   revoked_cents: number
   deducted_cents: number
@@ -797,7 +725,7 @@ export interface CreditGrantSummary {
   created_at: string
 }
 
-// What is left of a customer's credit in one currency, by kind.
+// What is left in one currency, for each kind of credit.
 export interface CreditRemaining {
   currency: string
   commit_remaining_cents: number
@@ -807,20 +735,19 @@ export interface CreditRemaining {
 
 export interface CreditGrantsResponse {
   grants: CreditGrantSummary[]
-  // One entry per currency with credit left, ordered by currency.
+  // Only currencies with credit left, sorted by currency.
   remaining_by_currency: CreditRemaining[]
 }
 
-// CustomerPaymentMethod is a row of GET /v1/customers/{id}/payment-methods,
-// as the spec defines it. Card metadata is the PCI-safe subset (brand +
-// last4 + exp); we never receive raw PAN.
+// CustomerPaymentMethod is a card of a customer: its brand, last four digits
+// and expiry. The whole number never comes here.
 export type CustomerPaymentMethod = PaymentMethod
 
 export interface CreditLedgerEntry {
   id: string
   customer_id: string
   entry_type: string
-  // The entry's own currency; balance_after is the balance in it (ADR-129).
+  // The currency of this entry, and of balance_after (ADR-129).
   currency: string
   amount_cents: number
   balance_after: number
@@ -828,11 +755,11 @@ export interface CreditLedgerEntry {
   invoice_id: string
   expires_at?: string
   created_at: string
-  // ADR-078: cost-basis class of a grant. 'commit' = prepaid commit funded
-  // by an invoice; 'promotional' = free marketing credits (drained first);
-  // absent = unclassified (paid class).
+  // 'commit' for credit that an invoice sold, and 'promotional' for free
+  // credit, which is used first. Without it, the credit counts as paid
+  // (ADR-078).
   grant_kind?: string
-  // The invoice that funded a commit grant.
+  // The invoice that sold this credit.
   source_invoice_id?: string
 }
 
@@ -840,25 +767,22 @@ export interface CustomerOverview {
   customer_id: string
   active_subscriptions: Subscription[]
   recent_invoices: Invoice[]
-  // Aggregate AR exposure — sum + count of unpaid finalized invoices
-  // (pending / failed / unknown payment_status, excluding voided +
-  // uncollectible). Industry-standard customer-page surface
-  // (Stripe / Lago / Chargebee / Recurly) so operators see total
-  // outstanding at a glance instead of summing per-invoice.
+  // What the customer owes on all finalized invoices that are not paid. Voided
+  // and written-off ones do not count.
   outstanding_balance?: {
-    // Adds every currency together; display by_currency instead.
+    // Adds different currencies together, so show by_currency instead.
     total_cents: number
     unpaid_count: number
-    // One amount per currency, largest first.
+    // An amount for each currency, the largest first.
     by_currency?: { currency: string; amount_cents: number }[]
-    // Customer credit paid part of one of these invoices.
+    // Credit has paid a part of one of these invoices.
     credit_applied?: boolean
   }
 }
 
 export interface Meter {
   id: string
-  // The event_name usage events send for this meter.
+  // The event_name that usage events send for this meter.
   event_name: string
   name: string
   unit: string
@@ -871,26 +795,26 @@ export interface Plan {
   name: string
   currency: string
   status: string
-  // Whether a customer created with no plan_id starts on this plan. At most
-  // one plan per mode has it.
+  // New customers without a plan_id start on this plan. At most one plan in
+  // each mode has it.
   default_for_new_customers: boolean
-  // The plan's usage prices from now on. A plan's meters are the meters it
-  // has a price for.
+  // The prices that count from now on. The meters of a plan are those with a
+  // price.
   prices: PlanPrice[]
   created_at: string
 }
 
-// Get, create and update plan answer these too.
+// Also the answer to creating and updating a plan.
 export interface PlanDetail extends Plan {
-  // Whether the plan is used: a price change then applies from each
-  // subscriber's next period instead of at once.
+  // Whether a subscription has used the plan. Then a new price counts from each
+  // customer's next period, and not at once.
   used: boolean
-  // The price list that made the plan; absent when none did.
+  // The price list from which the plan was made, if there was one.
   price_list?: PlanPriceList
 }
 
-// How a price bills a quantity: quantity × unit_amount_cents, a decimal
-// string of cents.
+// quantity × unit_amount_cents. The price is text, in cents, with any number of
+// decimals.
 export interface PriceShape {
   unit_amount_cents: string
 }
@@ -900,8 +824,8 @@ export interface PriceInput extends PriceShape {
   dimension_match?: Record<string, string>
 }
 
-// One usage price of a plan. Its meter and dimension_match are its identity;
-// it takes the plan's currency.
+// PlanPrice is a price of a plan. Each has a different meter and
+// dimension_match. Its currency is the plan's.
 export interface PlanPrice {
   id: string
   plan_id: string
@@ -922,34 +846,29 @@ export interface UsageEvent {
   customer_id: string
   meter_id: string
   subscription_id: string
-  // String-encoded NUMERIC(38, 12) — decimal precision for fractional GPU-hours
-  // and partial tokens. Coerce via Number() / parseFloat() at display time.
+  // Text, to keep every digit. Make it a number only to show it.
   quantity: string
-  // Free-form dimensions per docs/dev/design/multi-dim-meters.md. A price
-  // takes an event whose dimensions include the price's dimension_match.
+  // Labels, with any names. A price counts an event that has all labels of its
+  // dimension_match (docs/dev/design/multi-dim-meters.md).
   dimensions?: Record<string, string | number | boolean>
   idempotency_key: string
   timestamp: string
 }
 
-// Response shape of GET /v1/usage-events/aggregate. Mirrors the same
-// filter scope as listUsageEvents (customer_id, meter_id, from, to,
-// dimensions) but ignores limit/offset — by_meter is the full filtered
-// breakdown, not a page. total_units + by_meter[].total are decimal
-// strings (ADR-005) for full NUMERIC(38, 12) round-trip; total_events
-// and the active_* counts are integer JSON numbers. See
-// internal/usage/store.go (Aggregate, MeterTotal).
+// The answer of GET /v1/usage-events/aggregate. It takes the filters of
+// listUsageEvents but no page, so it counts everything. Quantities are text, to
+// keep every digit.
 export interface UsageEventsAggregate {
   total_events: number
-  // Adds every meter's quantities whatever the unit; not shown anywhere.
+  // Adds all meters together, whatever their unit, so it is not shown.
   total_units: string
   active_meters: number
   active_customers: number
   by_meter: UsageMeterTotal[]
 }
 
-// One meter in the aggregate. `total` is the sum of the reported values.
-// `daily` lists only days with events.
+// One meter. total is the sum of its values, and daily has only days with
+// events.
 export interface UsageMeterTotal {
   meter_id: string
   total: string
@@ -959,11 +878,8 @@ export interface UsageMeterTotal {
   daily: { date: string; value: string }[]
 }
 
-// CustomerUsage — response of GET /v1/customers/{id}/usage. Live shape from
-// internal/usage/customer_usage.go (PR #26). `totals` is unconditionally an
-// array (single-currency tenants get length 1) so the client iterates without
-// branching. `warnings` is a plain string list — the backend opted for human
-// messages rather than structured codes since dashboards just render them.
+// The answer of GET /v1/customers/{id}/usage. totals has an entry for each
+// currency. warnings are sentences that can be shown.
 export interface CustomerUsage {
   customer_id: string
   period: {
@@ -975,9 +891,8 @@ export interface CustomerUsage {
   meters: CustomerUsageMeter[]
   totals: { currency: string; amount_cents: number }[]
   warnings: string[]
-  // Daily buckets for the chart. One entry per UTC day in [from, to)
-  // with missing days zero-filled server-side. per_meter is keyed by
-  // meter_id with the day's total quantity (decimal-string).
+  // For the chart: an entry for each day in UTC, also for days without usage.
+  // per_meter has the quantity of each meter, by its ID.
   buckets: CustomerUsageBucket[]
 }
 
@@ -1006,22 +921,21 @@ export interface CustomerUsageMeter {
   prices: CustomerUsagePrice[]
 }
 
-// One (plan, price) that took usage, or a no_price row per plan for the usage
-// no price of that plan took.
+// A price of a plan with its usage. Usage that no price of the plan covers has
+// a row with no_price.
 export interface CustomerUsagePrice {
   price_id?: string
   plan_id: string
   dimension_match?: Record<string, string>
   quantity: string
   amount_cents: number
-  // Per-unit price in DECIMAL CENTS: the price's rate, the SAME value the
-  // invoice line shows, or the effective amount÷qty when its windows were
-  // priced at different rates. Render with
-  // formatRate so sub-cent rates never collapse to $0.00. Absent on the
-  // FE-synthesized "__other__" catch-all bucket.
+  // The price of one unit in cents, as text, as on the invoice line. If it
+  // changed in this time, it is the amount divided by the quantity. Show it
+  // with formatRate, because rounded to cents it would be $0.00. "__other__",
+  // which the chart adds itself, has none.
   unit_amount_decimal?: string
-  // True on the usage no price of the plan took: billed nothing. Rendered as
-  // a warning row — usually a label value no price names.
+  // No price of the plan covers this usage, so it is not billed. Often a label
+  // has a value that no price names. It is shown as a warning.
   no_price?: boolean
 }
 
@@ -1030,8 +944,7 @@ export type CustomerTaxStatus = 'standard' | 'exempt' | 'reverse_charge'
 export interface BillingProfile {
   customer_id: string
   legal_name: string
-  // email removed in migration 0100 — customers.email is the single
-  // canonical recipient. Dual-email override caused bounce-key skew.
+  // There is no email here. The address is customers.email.
   phone: string
   address_line1: string
   address_line2: string
@@ -1060,21 +973,16 @@ export interface StripeProviderCredentials {
   has_webhook_secret: boolean
   verified_at?: string | null
   last_verified_error?: string
-  // What kind of failure last_verified_error is: Stripe refused the key, or
-  // Stripe was not reached so the key wasn't checked. Absent on rows that
-  // failed before the server started recording it (treated as rejected).
+  // 'rejected' if Stripe refused the key, and 'unavailable' if Stripe could not
+  // be asked. Old rows have none and count as rejected.
   last_verified_error_kind?: 'rejected' | 'unavailable'
   created_at: string
   updated_at: string
 }
 
-// InvoicePreview is the response shape of /v1/invoices/create_preview
-// (Stripe Tier 1 surface). Per-(meter, rule) lines mean multi-dim meters render one row
-// per rule with dimension_match echoed; totals[] is always-array (one
-// entry per distinct currency, even when there's only one) so a single
-// reader handles both shapes. quantity is a decimal STRING per ADR-005
-// — fractional AI-usage primitives (GPU-hours, cached-token ratios)
-// round-trip without precision loss.
+// The answer of /v1/invoices/create_preview. A meter with several prices has a
+// line for each, with its dimension_match. totals has an entry for each
+// currency. quantity is text, to keep every digit.
 export interface InvoicePreview {
   customer_id: string
   subscription_id: string
@@ -1118,23 +1026,21 @@ export interface CreditNote {
   out_of_band_amount_cents: number
   tax_amount_cents?: number
   tax_transaction_id?: string
-  // True while the note's tax reversal at Stripe Tax is owed.
+  // True until Stripe Tax has recorded the note's tax.
   tax_reversal_pending: boolean
-  // How the note's tax reaches Stripe Tax: line by line (Stripe records the
-  // note's own tax), flat (Stripe splits the total itself), or not at all.
+  // How the tax is taken back at Stripe Tax: 'lines' for each line, 'flat' if
+  // Stripe splits the total itself, or 'none'.
   tax_reversal_mode: 'lines' | 'flat' | 'none'
-  // Stripe's words for the last failed try, while the reversal is owed.
+  // Why the last try failed, in Stripe's words.
   tax_reversal_error?: string
   refund_status: string
-  // The card refund at Stripe, once there is one.
+  // Stripe's ID of the card refund, if there is one.
   stripe_refund_id?: string
-  // True when the card refund is a refund made in Stripe outside Hardcount
-  // (ADR-134): recorded from Stripe's webhook, or linked when the note was
-  // created. Hardcount sent no refund of its own for it.
+  // True if the refund was made in Stripe and not by Hardcount (ADR-134).
   recorded_from_stripe?: boolean
-  // True when the customer's bank returned the money, in a dispute it won.
+  // True if the customer's bank returned the money after a dispute that it won.
   returned_by_bank?: boolean
-  // When the note's failed card refund was marked as returned another way.
+  // When the operator said that the failed refund was paid back another way.
   returned_another_way_at?: string
   currency: string
   issued_at?: string
@@ -1165,17 +1071,16 @@ export interface WebhookEndpoint {
   active: boolean
   created_at: string
   secret_last4?: string
-  // Populated only during a rotation's 72h grace window. When set, the
-  // dispatcher signs outbound events with BOTH the current and previous
-  // secrets so the receiver's verifier can be staged without an outage.
+  // Only after a rotation, while the old secret still works, which is 72 hours.
+  // Deliveries are then signed with both, so that the receiver can change in
+  // its own time.
   secondary_secret_last4?: string
   secondary_secret_expires_at?: string
 }
 
-// One row of an endpoint's delivery history (the drill-down surface).
-// Snake_case keys pinned by TestWireShape_EndpointDeliveries. attempt_count
-// is the HTTP attempt ladder INSIDE this delivery (1..6); a replayed event
-// shows up as a separate row with is_replay set, never as extra attempts.
+// EndpointDelivery is a delivery to one endpoint. attempt_count says how often
+// it was tried. An event that is sent again has a row of its own, with
+// is_replay.
 export interface EndpointDelivery {
   id: string
   event_id: string
@@ -1192,15 +1097,13 @@ export interface EndpointDelivery {
   next_retry_at: string | null
 }
 
-// Per-attempt timeline row served by GET /v1/webhook_events/{id}/deliveries.
-// Keys pinned by TestWireShape_WebhookEventDeliveries.
+// A delivery in the list of GET /v1/webhook_events/{id}/deliveries.
+// TestWireShape_WebhookEventDeliveries checks the names.
 export interface WebhookDeliveryView {
   id: string
   event_id: string
   endpoint_id: string
-  // Human attribution for the timeline: resolved server-side by a
-  // historical join, so they name the receiver even after the endpoint
-  // is deleted. Empty string only if the endpoint row is truly gone.
+  // The receiver, also after the endpoint was deleted.
   endpoint_url: string
   endpoint_description: string
   attempt_no: number
@@ -1220,21 +1123,22 @@ export interface WebhookDeliveriesResponse {
   deliveries: WebhookDeliveryView[]
 }
 
-// Matches OverviewResponse in internal/analytics/overview.go. All money is
-// in cents.
+// AnalyticsOverview is OverviewResponse in internal/analytics/overview.go. All
+// money is in cents.
 export interface AnalyticsOverview {
   period: string
-  // The tenant's default currency; revenue and paid_invoices are in it.
+  // The account's default currency. revenue and paid_invoices count only that
+  // one.
   currency: string
   revenue: number
   revenue_prev: number
-  // Amount due on the open invoices, one row per currency (default first).
+  // What is due on open invoices, for each currency, with the default first.
   outstanding_by_currency: { currency: string; amount_cents: number }[]
-  // Credit customers hold, one row per currency (default first).
+  // The credit that customers have, for each currency, with the default first.
   credit_balance_by_currency: { currency: string; amount_cents: number }[]
-  // Credit granted by the top-ups paid in the period, per currency.
+  // The credit from top-ups that were paid in this time, for each currency.
   credit_sold_by_currency: { currency: string; amount_cents: number }[]
-  // Usage lines on the invoices issued in the period, per currency.
+  // The usage on invoices that were issued in this time, for each currency.
   usage_billed_by_currency: { currency: string; amount_cents: number }[]
   paid_invoices: number
   open_invoices: number
@@ -1246,10 +1150,7 @@ export async function downloadPDF(invoiceId: string, invoiceNumber: string) {
   const res = await fetchWithTimeout(`${API_BASE}/invoices/${invoiceId}/pdf`, {
     credentials: 'include',
   })
-  // Without this the JSON error body saves as "<invoice_number>.pdf" — the
-  // operator gets a corrupt file named like a real invoice and no error.
-  // The credit-note twin below always had the guard; invoices were missed
-  // (2026-07-02 audit low, triaged and fixed 2026-08-06).
+  // Without this, the error would be saved as if it were the PDF.
   if (!res.ok) {
     throw new Error(`Failed to download invoice PDF (${res.status})`)
   }
@@ -1278,42 +1179,32 @@ export async function downloadCreditNotePDF(creditNoteId: string, creditNoteNumb
   URL.revokeObjectURL(url)
 }
 
-// Money formatting lives in lib/money (dependency-free, so the unit tests can
-// import it); re-exported here so every existing call site keeps working.
+// These are in lib/money, which imports nothing. Import them from either.
 export { getCurrencySymbol, formatCents, formatCentsBare, amountsByCurrencyText } from './money'
 
-// formatTaxRate renders a tax-rate percent (without the % sign) at up to 4
-// decimal places, trailing zeros trimmed: 8.875 → "8.875", 18 → "18",
-// 9.975 → "9.975". The tax rate is a NUMERIC(7,4) statutory rate (ADR-042/043);
-// toFixed(2) silently truncates real 4-decimal rates (8.875 → "8.88"), which
-// misstates the rate on customer-facing invoices. Callers append "%".
+// formatTaxRate returns the rate without the %, with up to 4 decimals: 8.875
+// gives "8.875", and 18 gives "18". Two decimals would show a wrong rate on an
+// invoice (ADR-042).
 export function formatTaxRate(rate: number): string {
   return rate.toFixed(4).replace(/\.?0+$/, '')
 }
 
-// formatRate renders a per-unit price that is carried as decimal cents
-// (e.g. "0.0003" cents = $0.000003 per unit, the Stripe unit_amount_decimal
-// model). The rate arrives as a string from the API to preserve precision —
-// formatCents must NOT be used here because it floors to whole cents and would
-// collapse any sub-cent rate to $0.00. We divide by 100 via STRING decimal
-// shift (not parseFloat/toFixed, which round real rates like $0.000000075 =
-// gpt-4o-mini cache_read and can collapse tiny rates to $0.00) so every digit
-// of the rate survives; we keep a minimum of 2 fractional digits and never
-// round a nonzero rate down to "$0.00". Invoice line amounts and totals stay
-// whole cents (formatCents).
+// formatRate shows the price of one unit, which comes in cents as text:
+// "0.0003" is $0.000003. It shows every digit, and at least two decimals. Do
+// not use formatCents, which would round it to $0.00. It moves the point in the
+// text and never uses a number, because that could lose digits.
 export function formatRate(cents: string | number, currency: string): string {
   return rateWithSymbol(cents, getCurrencySymbol(currency))
 }
 
-// formatLineQuantity renders an invoice line's quantity, which the API sends
-// as an exact decimal string ("3", "1.5"). The dashboard and the hosted page
-// both use it, so a line reads the same on each.
+// formatLineQuantity shows the quantity of an invoice line, in the dashboard
+// and on the customer's page.
 export function formatLineQuantity(quantity: string): string {
   return Number(quantity).toLocaleString(undefined, { maximumFractionDigits: 12 })
 }
 
-// formatRateBare is a rate with no currency symbol, for a figure whose
-// currency was never recorded (see formatCentsBare).
+// formatRateBare is formatRate without a currency, for an old row that does not
+// say which it was.
 export function formatRateBare(cents: string | number): string {
   return rateWithSymbol(cents, '')
 }
@@ -1324,8 +1215,8 @@ function rateWithSymbol(cents: string | number, symbol: string): string {
   if (neg) s = s.slice(1)
   if (!/^\d*\.?\d*$/.test(s) || s === '' || s === '.') return `${symbol}0.00`
   const [intRaw = '', fracRaw = ''] = s.split('.')
-  // value = (intRaw + fracRaw) with the point after intRaw.length digits;
-  // dividing by 100 moves the point two places left.
+  // The digits without a point, and where the point goes. From cents to the
+  // currency it moves two places to the left.
   const digits = (intRaw || '') + fracRaw
   const pointPos = (intRaw.length || 0) - 2
   let whole: string
@@ -1341,22 +1232,18 @@ function rateWithSymbol(cents: string | number, symbol: string): string {
   frac = frac.replace(/0+$/, '')
   if (frac.length < 2) frac = frac.padEnd(2, '0')
   const sign = neg && !(whole === '0' && /^0*$/.test(frac)) ? '-' : ''
-  // Group the integer part with thousands separators (string-based, so very
-  // large integer parts keep full precision) to match formatCents and the Go
-  // PDF formatRate — otherwise a high unit price renders "$12345.00" next to a
-  // comma-grouped Amount column.
+  // Add commas, as formatCents and the PDF do. Work on the text, because a
+  // number could lose digits.
   const groupedWhole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
   return `${sign}${symbol}${groupedWhole}.${frac}`
 }
 
-// _tenantTimezone is the account's zone for display: formatDate and
-// formatDateTime use it when the caller passes no zone, so every date shows
-// in the account's zone without passing it at each call, and dates.ts reads
-// it as tenantTZ(). AccountSettingsGate copies it from the settings query
-// before a signed-in page draws, and clears it when the operator signs out.
-// It is null outside the signed-in pages. A value that is sent to the server
-// never comes from here: write sites take the zone from the settings query
-// (useTenantTimezone). See ADR-010.
+// The account's zone, in which formatDate and formatDateTime show times.
+// dates.ts reads it too (tenantTZ). AccountSettingsGate sets it before a page
+// is drawn and clears it after signing out. On the customer's pages it is null.
+//
+// Never use it for something that is sent to the server. Take the zone from
+// useTenantTimezone there (ADR-010).
 let _tenantTimezone: string | null = null
 const tenantTimezoneListeners = new Set<() => void>()
 
@@ -1371,25 +1258,17 @@ export function getTenantTimezone(): string | null {
   return _tenantTimezone
 }
 
-// subscribeTenantTimezone calls `listener` whenever the display zone
-// changes, so AccountSettingsGate can read it with useSyncExternalStore.
+// subscribeTenantTimezone calls listener when that zone changes, for
+// AccountSettingsGate (useSyncExternalStore).
 export function subscribeTenantTimezone(listener: () => void): () => void {
   tenantTimezoneListeners.add(listener)
   return () => { tenantTimezoneListeners.delete(listener) }
 }
 
-// formatDate / formatDateTime — default to the display zone above when set,
-// browser-local otherwise (the public pages pass their own zone). Pass an
-// explicit `timezone` to override.
-//
-// formatDate stays bare (no zone label) — date-only displays are
-// visually noisy with a TZ stamp and the date is unambiguous at
-// day resolution for normal use.
-//
-// formatDateTime appends a zone abbreviation when rendering in
-// tenant TZ ("May 5, 2026, 2:14 PM PDT") so operators have an
-// explicit cue about the rendering frame. Browser-local fallback
-// stays unlabelled.
+// formatDate shows a day, and formatDateTime a day and time ("May 5, 2026, 2:14
+// PM PDT"). Both use the timezone that is passed, otherwise the account's, and
+// otherwise the browser's. formatDateTime names the zone, but not if it is the
+// browser's.
 export function formatDate(iso: string, timezone?: string): string {
   const tz = timezone || _tenantTimezone || undefined
   return new Date(iso).toLocaleDateString('en-US', {
@@ -1407,6 +1286,4 @@ export function formatDateTime(iso: string, timezone?: string): string {
   })
 }
 
-// Relative-time formatting moved to lib/effectiveNow (timeAgo) — it requires a
-// branded EffectiveNow anchor so a page says which now it measures from. See
-// lib/effectiveNow.ts.
+// Ages such as "2h ago" are in lib/effectiveNow (timeAgo).

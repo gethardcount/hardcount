@@ -1,52 +1,32 @@
-// Refetch cadence for the invoice detail page, pinned by
-// tests/pollInterval.test.ts. The rule was silently wrong for the whole
-// bad-debt-recovery arc: a written-off invoice with a live charge stopped
-// refreshing, freezing the page at the exact moment money was moving.
+// How often the invoice page loads the invoice again.
+// tests/pollInterval.test.ts checks it.
 import { paymentIsUnresolved } from './status.ts'
 
-// Structural, so the page passes its Invoice and the test a plain object.
+// Only what is needed here, so that a test can pass a plain object.
 type PollableInvoice = {
   status: string
   payment_status: string
   paid_at?: string | null
 }
 
-// pollIntervalForInvoice picks a refetch cadence based on the invoice's
-// transient state. Detail pages plug this into useQuery({ refetchInterval })
-// so the operator sees webhook-driven updates (Stripe payment.succeeded,
-// a hosted-page payment) without manually refreshing.
+// pollIntervalForInvoice says how long to wait before loading the invoice
+// again, so that the page shows a payment by itself:
 //
-// Cadences are tuned to the speed of the underlying signal:
-//   - 2s  for in-flight charges (unknown) — Stripe webhook
-//          typically lands within 1-3s
-//   - 5s  for payment-failed — the customer's hosted-page payment lands
-//          on a second-to-minute scale
-//   - 10s for awaiting-first-charge / setup-pending — slower changes,
-//          gentler load
-//   - false for terminal states (paid/voided/draft) — refetchOnWindowFocus
-//          handles the rare "tab was open all day" case without polling
+// - 2s while a charge is being confirmed, which Stripe mostly does within a few
+//   seconds
+// - 5s after a payment failed, because the customer may pay on their page
+// - 10s before the first charge
+// - false if nothing more is expected
 export function pollIntervalForInvoice(invoice?: PollableInvoice): number | false {
   if (!invoice) return false
-  // Drafts + voided are terminal-no-trailing-events.
-  //
-  // uncollectible is terminal only while no payment on it is unresolved. An
-  // invoice could be written off on v0.12.0 while its charge was unclear
-  // ('unknown': Stripe had not confirmed it), and is marked paid if that
-  // charge succeeds.
-  // Treated as terminal, the page would keep the in-flight banner, which
-  // stops a second operator charging again, until a manual reload: no
-  // settle, no paid row, no status flip.
-  //
-  // paymentIsUnresolved is the shared predicate, never re-typed here.
+  // A draft or a voided invoice does not change by itself. A written-off one
+  // can: a charge from before (v0.12.0) may still be confirmed, and then it is
+  // paid. If the page did not load again, it would still say that the payment
+  // is being confirmed.
   if (invoice.status === 'draft' || invoice.status === 'voided') return false
   if (invoice.status === 'uncollectible' && !paymentIsUnresolved(invoice.payment_status)) return false
-  // Just-paid invoices keep polling slowly for ~30s to catch trailing
-  // events: receipt email lands 1-5s after MarkPaid (outbox dispatcher
-  // drains async), card-detail stamping (ADR-020) is a
-  // second write after MarkPaid. Cutting polling the instant
-  // payment_status flips to 'paid' makes the activity log appear
-  // missing those rows. Same trailing-poll pattern Stripe Dashboard
-  // and Recurly use after a status transition.
+  // After the payment, go on for 30 seconds. The receipt and the details of the
+  // card are saved a little later, and the activity would miss them.
   if (invoice.payment_status === 'succeeded' || invoice.payment_status === 'paid') {
     if (invoice.paid_at) {
       const paidAtMs = Date.parse(invoice.paid_at)
@@ -55,11 +35,11 @@ export function pollIntervalForInvoice(invoice?: PollableInvoice): number | fals
     }
     return false
   }
-  // In-flight charge — webhook resolution imminent.
+  // Stripe answers soon.
   if (paymentIsUnresolved(invoice.payment_status)) return 2000
-  // A decline waiting for the operator or the customer.
+  // It failed, and waits for the operator or the customer.
   if (invoice.payment_status === 'failed') return 5000
-  // Awaiting first charge / customer setup.
+  // Waits for the first charge or for a card.
   if (invoice.status === 'finalized' && invoice.payment_status === 'pending') return 10000
   return false
 }

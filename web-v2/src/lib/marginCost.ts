@@ -1,10 +1,6 @@
-// What the Margin card can say about the cost side of a window.
-//
-// A margin is (usage charges − provider cost) / usage charges. With no
-// provider cost recorded the formula reads 100%, a margin nobody measured.
-// The server now leaves margin_bps out in that case and says why
-// (costed_events, cost_rates_configured); this turns that into the one
-// state the card renders.
+// What the Margin card says about the costs. Without any costs the margin would
+// be 100%, which is not true. So the server sends no margin then, and
+// costed_events and cost_rates_configured say why.
 
 export type MarginCostState =
   | 'measured'   // at least one event in the window carries a provider cost
@@ -14,7 +10,7 @@ export type MarginCostState =
 
 export function marginCostState(rep: {
   revenue_cents: number
-  // Two or more: revenue_cents is 0, though the window has usage.
+  // With two or more, revenue_cents is 0 although there is usage.
   revenue_currencies: string[]
   costed_events?: number
   cost_rates_configured?: boolean
@@ -26,8 +22,8 @@ export function marginCostState(rep: {
   return 'no-match'
 }
 
-// marginCostNote is the sentence under the figures, or null when the cost
-// side was measured.
+// marginCostNote is the sentence under the figures, or null if the costs are
+// known.
 export function marginCostNote(state: MarginCostState): string | null {
   switch (state) {
     case 'measured': return null
@@ -37,11 +33,9 @@ export function marginCostNote(state: MarginCostState): string | null {
   }
 }
 
-// formatMarginBps renders a margin the server worked out (the report's
-// headline or one model's row) as a percent with one decimal, or "—" when
-// the server gave none: no revenue, cost unknown or incomplete, two
-// currencies, or a model whose revenue no price names. The card never
-// computes a margin itself, so a row and the total share one formula.
+// formatMarginBps shows a margin from the server as a percent with one decimal,
+// or "—" if there is none. The card never works one out itself, so the rows and
+// the total always use the same formula.
 export function formatMarginBps(bps: number | null | undefined): string {
   return bps == null ? '—' : `${(bps / 100).toFixed(1)}%`
 }

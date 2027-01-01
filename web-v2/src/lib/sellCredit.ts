@@ -1,15 +1,13 @@
-// The Sell credit dialog's decisions. Selling credit makes a top-up: an
-// unpaid draft with one line, which its payment issues and pays. The dialog
-// only creates it. The top-up's own page then opens the confirm for the way
-// the customer pays, so that confirm is the one place money or an email
-// moves.
+// What the Sell credit dialog decides. Selling credit makes a top-up, which is
+// an unpaid draft. The dialog only makes it. The top-up's page then asks before
+// it charges a card or sends an email, so this happens in one place only.
 
 import { EMAIL_OFF_NOTE } from './emailOffNotices'
 import { dollarsToWholeCents } from './priceInput'
 
-// creditValidityText is how long the credit lasts, in the words the
-// customer's payment page and emails use for the same setting
-// (topup_credit_valid_days; null or unset: it never expires).
+// creditValidityText says how long the credit is valid
+// (topup_credit_valid_days). The customer's payment page and emails have the
+// same words. null means for ever.
 export function creditValidityText(validDays: number | null | undefined): string {
   if (validDays == null) return 'It never expires.'
   if (validDays === 1) return 'It is valid for 1 day after payment.'
@@ -20,8 +18,8 @@ export type SellCreditAmounts =
   | { ok: true; payCents: number; creditCents: number }
   | { ok: false; errors: { pay?: string; credit?: string } }
 
-// sellCreditAmounts reads the two amounts the operator typed, in currency
-// units. An empty credit box means the customer gets what they pay.
+// sellCreditAmounts reads the two amounts that the operator typed. If the one
+// for the credit is empty, the customer gets what they pay for.
 export function sellCreditAmounts(payText: string, creditText: string): SellCreditAmounts {
   const errors: { pay?: string; credit?: string } = {}
   const pay = readAmount(payText)
@@ -39,9 +37,8 @@ function readAmount(text: string): number | string {
   return cents
 }
 
-// discountLine says, in one line, when the credit differs from the price
-// before tax: the discount case, or the rarer one where the price is more
-// than the credit. Null when the two are equal.
+// discountLine says how the credit differs from the price before tax, or
+// returns null if they are equal.
 export function discountLine(payCents: number, creditCents: number, money: (cents: number) => string): string | null {
   if (creditCents > payCents) return `They get ${money(creditCents - payCents)} more credit than the price.`
   if (creditCents < payCents) return `The price is ${money(payCents - creditCents)} more than the credit they get.`
@@ -53,44 +50,42 @@ export type PayChoice = 'send_link' | 'charge_card' | 'received' | 'later'
 export interface PayOption {
   value: PayChoice
   label: string
-  // 'checking' while a fact it needs is still loading.
+  // 'checking' while something that decides it is loading.
   state: 'available' | 'unavailable' | 'checking'
-  // Why the option is unavailable, or what happens after Create top-up.
+  // Why it cannot be chosen, or what happens after Create top-up.
   note: string
-  // The Settings tab where what is missing is set up, when there is one.
+  // The tab of Settings where the missing thing is set up, if there is one.
   href?: string
 }
 
-// The facts the options depend on. undefined: still loading.
+// What the choices depend on. Undefined while it loads.
 export interface PayFacts {
-  // No customer is picked yet (the Credit page's picker).
+  // On the Credit page, no customer has been chosen yet.
   noCustomer?: boolean
-  // '' when the customer has no email address.
+  // '' if the customer has no address.
   customerEmail: string | undefined
-  // Email can be sent from this server (SMTP).
+  // The server has SMTP.
   smtpConfigured: boolean | undefined
-  // The server has the address of the customer's payment page
-  // (HOSTED_INVOICE_BASE_URL), so a link can be built.
+  // The server knows the address of the customer's payment page
+  // (HOSTED_INVOICE_BASE_URL), so it can make a link.
   paymentPageSet: boolean | undefined
-  // Stripe is connected in the mode the operator is in.
+  // Stripe is connected in this mode.
   stripeConnected: boolean | undefined
   livemode: boolean
-  // The customer's default saved card; null when they have none.
+  // The customer's default card, or null.
   card: { card_last4?: string | null } | null | undefined
-  // A read behind the link's facts, or the card's, failed: the option is not
-  // offered on a guess.
+  // Something could not be loaded, so do not offer the choice.
   linkFactsFailed?: boolean
   cardFactsFailed?: boolean
 }
 
-// payOptions lists the ways the customer can pay, in order, each with what
-// it needs. The link needs the customer's email, email on this server, the
-// payment page's address and Stripe to take the card: the same checks the
-// server's send makes. A charge needs a saved card and Stripe.
+// payOptions returns the ways to pay, in order. The link needs the customer's
+// address, SMTP, the address of the payment page, and Stripe. The server checks
+// the same before it sends one. A charge needs a card and Stripe.
 export function payOptions(f: PayFacts): PayOption[] {
   const mode = f.livemode ? 'live' : 'test'
   const stripeMissing = { note: `Stripe isn't connected in ${mode} mode.`, href: '/settings?tab=payments' }
-  // Settings → Email shows the server's email setup and its link addresses.
+  // Settings, Email shows the server's email setup and addresses.
   const emailSetup = '/settings?tab=email'
 
   let link: PayOption = { value: 'send_link', label: 'Send them the payment link', state: 'available', note: 'Next, you check the email and send it.' }
@@ -123,7 +118,7 @@ export function payOptions(f: PayFacts): PayOption[] {
     card = { ...card, state: 'checking', note: pick }
   }
 
-  // The top-up's page offers its link only when the page can take a card.
+  // The top-up's page offers its link only if a card can be charged there.
   const later = f.stripeConnected === false || f.paymentPageSet === false
     ? 'The top-up waits on its page, where you can record a payment you receive.'
     : 'The top-up waits on its page, where you can copy its link.'
@@ -136,8 +131,8 @@ export function payOptions(f: PayFacts): PayOption[] {
   ]
 }
 
-// The confirm the top-up's page opens on arrival, named in its address
-// (?next=). Decide later opens none.
+// What the top-up's page asks when it opens, in its address as ?next=. For
+// Decide later there is none.
 export type ArrivalConfirm = 'email' | 'collect' | 'record'
 
 export function confirmAfterCreate(choice: PayChoice): ArrivalConfirm | null {
@@ -149,9 +144,8 @@ export function confirmAfterCreate(choice: PayChoice): ArrivalConfirm | null {
   }
 }
 
-// arrivalConfirm reads ?next= on the invoice page: the confirm to open, only
-// for an unpaid top-up, which is what the Sell credit dialog lands on. Any
-// other value, or any other invoice, opens nothing.
+// arrivalConfirm reads ?next= and returns the question to open. It returns null
+// for any other value, and for an invoice that is not an unpaid top-up.
 export function arrivalConfirm(next: string | null, inv: { status: string; billing_reason?: string | null }): ArrivalConfirm | null {
   if (inv.status !== 'draft' || inv.billing_reason !== 'topup') return null
   return next === 'email' || next === 'collect' || next === 'record' ? next : null

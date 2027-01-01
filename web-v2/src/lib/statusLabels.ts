@@ -1,10 +1,6 @@
-// One status vocabulary for the whole dashboard.
-//
-// The same invoice used to read "Open" (tab), "finalized" (badge),
-// "Showing finalized" (subtitle) and "pending" (payment badge) on one
-// screen. Every status badge goes through these functions and StatusBadge,
-// so a state has one name and one colour on every page; no page prints a raw
-// code ("active", "dispatched") or picks its own colour.
+// The names and colors of every status. Every badge uses these, so that a
+// status looks the same on all pages. Never show a code from the server, or
+// choose a color on a page.
 
 import { isTerminalInvoiceStatus } from './invoiceTerminal.ts'
 import type { SubscriptionStatus } from './gen/schemas/subscriptionStatus'
@@ -12,9 +8,8 @@ import type { SubscriptionStatus } from './gen/schemas/subscriptionStatus'
 export type StatusTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger'
 export interface StatusDisplay { label: string; tone: StatusTone }
 
-// humanizeStatus turns a raw code into sentence case: "no_endpoints" →
-// "No endpoints", "past_due" → "Past due". The fallback for codes without
-// an explicit label below.
+// humanizeStatus makes words from a code: "no_endpoints" becomes "No
+// endpoints". It is for codes without a label of their own.
 export function humanizeStatus(code: string): string {
   const s = code.replace(/[_-]+/g, ' ').trim()
   return s ? s[0].toUpperCase() + s.slice(1).toLowerCase() : ''
@@ -27,14 +22,12 @@ export interface InvoiceStatusInput {
   billing_reason?: string | null
 }
 
-// invoiceStatus is the single badge for an invoice: lifecycle and payment
-// folded together, as Stripe shows them (Draft, Open, Past due, Paid, Void,
-// Uncollectible, plus Payment failed). `nowMs` is the invoice's now (hooks/useNow) and only
-// decides Past due. While it is not known (undefined), the badge is the
-// stored status: an open invoice reads Open.
+// invoiceStatus is the one badge of an invoice. It joins the status and the
+// payment: Draft, Open, Past due, Paid, Void, Uncollectible or Payment failed.
+// nowMs is only for Past due. While it is undefined, an open invoice is Open.
 export function invoiceStatus(inv: InvoiceStatusInput, nowMs: number | undefined): StatusDisplay {
-  // A top-up is stored as a draft until its payment issues it, but it is
-  // finished work waiting for money, and voiding it withdraws it.
+  // An unpaid top-up is stored as a draft, but it is ready and waits for the
+  // payment. Voiding it withdraws it.
   if (inv.billing_reason === 'topup' && inv.status === 'draft') {
     if (inv.payment_status === 'failed') return { label: 'Payment failed', tone: 'danger' }
     return { label: 'Awaiting payment', tone: 'info' }
@@ -56,17 +49,13 @@ export function invoiceStatus(inv: InvoiceStatusInput, nowMs: number | undefined
   return { label: humanizeStatus(inv.status), tone: 'neutral' }
 }
 
-// invoicePaymentChip is the payment chip shown beside the invoice badge, or
-// null when it would only repeat the badge. Drafts have no payment yet; Paid,
-// Void and Uncollectible say all there is to say (collection has ended, so
-// "Pending" or "Failed" beside a write-off read as a payment still expected),
-// except "Unknown" on a write-off: an unclear charge (Stripe has not confirmed
-// it yet) could be written off on v0.12.0 and is marked paid later if it
-// succeeded (docs/payments.md), so money may still arrive; and when the badge already
-// reads Paid or Payment failed, a
-// "Succeeded"/"Failed" chip next to it is the same fact twice.
-// What is left is the payment state the badge does not show (Pending or
-// Unknown beside Open).
+// invoicePaymentChip is the second badge, for the payment, or null if it would
+// say nothing new. So it is mostly "Pending" or "Unknown" beside Open. A draft
+// has no payment yet. Paid, Void and Payment failed say it all.
+//
+// A written-off invoice has one only for "Unknown". In v0.12.0 an invoice could
+// be written off while a charge was not confirmed, and it becomes paid if that
+// charge worked (docs/payments.md).
 export function invoicePaymentChip(inv: InvoiceStatusInput): StatusDisplay | null {
   if (inv.status === 'uncollectible') return inv.payment_status === 'unknown' ? genericStatus('unknown') : null
   if (inv.status === 'draft' || isTerminalInvoiceStatus(inv.status)) return null
@@ -75,14 +64,14 @@ export function invoicePaymentChip(inv: InvoiceStatusInput): StatusDisplay | nul
   return genericStatus(inv.payment_status)
 }
 
-// The payment states invoiceStatus folds into the badge of a finalized invoice.
+// For a finalized invoice, the first badge already says these.
 const PAYMENT_IN_BADGE = new Set(['succeeded', 'failed'])
 
 export interface SubscriptionStatusInput {
   status: SubscriptionStatus
 }
 
-// subscriptionStatus is the main badge for a subscription.
+// subscriptionStatus is the badge of a subscription.
 export function subscriptionStatus(sub: SubscriptionStatusInput): StatusDisplay {
   switch (sub.status) {
     case 'active': return { label: 'Active', tone: 'success' }
@@ -90,9 +79,8 @@ export function subscriptionStatus(sub: SubscriptionStatusInput): StatusDisplay 
   }
 }
 
-// sentEmailStatus is a sent email's badge on the customer page: where the
-// email is in our outbox. "Dispatched" is our word for handed to the mail
-// server, so the customer-facing reader sees "Sent".
+// sentEmailStatus is the badge of an email to a customer. "dispatched" means
+// that the mail server has it, so say "Sent".
 export function sentEmailStatus(em: { status: string }): StatusDisplay {
   switch (em.status) {
     case 'pending': return { label: 'Queued', tone: 'neutral' }
@@ -103,9 +91,8 @@ export function sentEmailStatus(em: { status: string }): StatusDisplay {
   return { label: humanizeStatus(em.status), tone: 'neutral' }
 }
 
-// genericStatus covers everything else (customers, plans, credit notes,
-// webhook deliveries, API keys): a known tone per code and a
-// sentence-case label.
+// genericStatus is the badge for everything else, such as customers, plans,
+// credit notes and API keys.
 const TONES: Record<string, StatusTone> = {
   active: 'success', succeeded: 'success', delivered: 'success', resolved: 'success', ready: 'success', recovered: 'success',
   pending: 'warning', paused: 'warning', escalated: 'warning',
@@ -122,12 +109,10 @@ export function genericStatus(code: string): StatusDisplay {
   return { label: LABELS[code] ?? humanizeStatus(code), tone: TONES[code] ?? 'neutral' }
 }
 
-// webhookStatus is a webhook event's or delivery's badge. An event rolls its
-// deliveries up (pending, failed, delivered) or no endpoint listens for it
-// (no_endpoints); a delivery is pending, succeeded or failed. A pending
-// delivery is "Sending" before its first try and "Retrying" after one failed;
-// an event can't tell which, so it is "In progress". Raw codes used to show
-// ("succeeded", "pending").
+// webhookStatus is the badge of a webhook event or of one delivery. A delivery
+// that waits is "Sending" before its first try and "Retrying" after it. An
+// event does not say which, so it is "In progress". "no_endpoints" means that
+// no endpoint wants the event.
 export function webhookStatus(status: string, tried?: boolean): StatusDisplay {
   switch (status) {
     case 'delivered':

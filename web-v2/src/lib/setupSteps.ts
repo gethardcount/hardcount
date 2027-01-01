@@ -1,7 +1,5 @@
-// The setup list: the operator's job, in order, from connecting Stripe to
-// usage running a customer's credit down. useOnboardingSteps reads the facts;
-// these plain functions turn them into steps, so the unit tests can check
-// each one.
+// The steps to set up an account, in order, from connecting Stripe to customers
+// using up their credit. useOnboardingSteps reads what has been done.
 import type { StripeKeyState } from '@/lib/stripeVerify'
 import { isAllEvents } from '@/lib/webhookNotices'
 
@@ -16,14 +14,14 @@ export interface SetupStep {
   key: SetupStepKey
   label: string
   desc: string
-  // Shown in its place but not counted: the list is finished without it.
+  // Shown but not counted.
   optional: boolean
-  // One action makes the whole row a link; two are offered side by side.
+  // With one action the whole row is a link. Two are side by side.
   actions: SetupStepAction[]
   done: boolean
 }
 
-// What the account has in the mode the operator is in.
+// What the account has in this mode.
 export interface SetupFacts {
   stripe: StripeKeyState | undefined
   gatewayKey: boolean
@@ -101,48 +99,44 @@ export function setupSteps(f: SetupFacts): SetupStep[] {
   ]
 }
 
-// The count the sidebar row and the list show. Optional steps are left out,
-// so skipping one still finishes the list.
+// setupProgress counts the steps that are done. Optional ones do not count, so
+// the list can be finished without them.
 export function setupProgress(steps: readonly SetupStep[]): { complete: number; total: number } {
   const required = steps.filter(s => !s.optional)
   return { complete: required.filter(s => s.done).length, total: required.length }
 }
 
-// A key a gateway sends usage with: an active usage-only key. The keys every
-// account is created with are secret keys, and the key list does not say who
-// made a key, so a usage-only key is the one sign that the operator made one.
+// isGatewayKey says whether a key is an active one of the type Usage only.
+// Every account starts with secret keys, so only such a key shows that the
+// operator has made one.
 export function isGatewayKey(key: { key_type: string; status: string }): boolean {
   return key.key_type === 'ingest' && key.status === 'active'
 }
 
-// Whether any plan has a usage price.
+// hasPricedPlan says whether any plan has a price.
 export function hasPricedPlan(plans: readonly { prices?: readonly unknown[] | null }[]): boolean {
   return plans.some(p => (p.prices?.length ?? 0) > 0)
 }
 
-// GATEWAY_KEY_LINK opens Create API key on Usage only: the setup step, and
-// the Stripe settings' next step, send the operator there for the gateway's
-// key. createKeyFromLink reads it back on the API keys page: the key type to
-// open the dialog on, or null to leave it closed.
+// Opens Create API key with the type Usage only, from the setup list and from
+// the Stripe settings. createKeyFromLink reads it on the API keys page.
 export const GATEWAY_KEY_LINK = '/api-keys?create=ingest'
 
 export function createKeyFromLink(params: URLSearchParams): 'ingest' | null {
   return params.get('create') === 'ingest' ? 'ingest' : null
 }
 
-// LowCreditHint is what is still missing before Hardcount can tell the
-// operator's app that a customer's credit runs low: an endpoint that receives
-// the credit.balance_low event, then the level that sends it.
+// What is missing before Hardcount can tell the operator's app that credit runs
+// low: an endpoint for credit.balance_low, and then the limit.
 export type LowCreditHint = 'add-endpoint' | 'set-level'
 
-// lowCreditHint returns null when nothing is missing, and while either answer
-// is loading (undefined).
+// lowCreditHint returns null if nothing is missing, and while it loads.
 export function lowCreditHint(
   endpoints: readonly { active: boolean; events: readonly string[] | null }[] | undefined,
   thresholdCents: number | null | undefined,
 ): LowCreditHint | null {
   if (endpoints === undefined || thresholdCents === undefined) return null
-  // The three forms the server matches: every event, a group, or the event.
+  // An endpoint can ask for every event, for a group, or for this one.
   const listens = endpoints.some(e =>
     e.active && (isAllEvents(e.events) || e.events?.some(ev => ev === 'credit.*' || ev === 'credit.balance_low')))
   if (!listens) return 'add-endpoint'

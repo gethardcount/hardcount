@@ -1,13 +1,9 @@
-// A failed billing-profile fetch must not read as "this customer has no
-// profile". The customer page offers "Set Up Billing Profile" when there is
-// none, and saving that blank form replaces the whole profile: the tax status
-// resets and the tax ID is cleared, which changes the tax on later invoices.
-// These helpers keep "the server said there is none" apart from "we could
-// not find out".
+// Keeps "there is no profile" apart from "we could not find out". Without a
+// profile, the page offers an empty form. Saving that over a profile that does
+// exist would clear the tax ID and change the tax of later invoices.
 
-// profileOrAbsent resolves to null only when the server answers 404, which is
-// how it says the customer has no billing profile. Every other failure is
-// rethrown so the query reports an error.
+// profileOrAbsent returns null only after a 404, which means that there is
+// none. It throws every other error.
 export async function profileOrAbsent<T>(
   fetchProfile: () => Promise<T>,
   isNotFound: (err: unknown) => boolean,
@@ -22,10 +18,9 @@ export async function profileOrAbsent<T>(
 
 export type BillingProfileCard = 'profile' | 'absent' | 'loading' | 'error'
 
-// billingProfileCard picks what the Billing Profile card shows. Only
-// 'profile' and 'absent' carry the Edit / Set Up button. An error wins over
-// an earlier answer: after a save the page refetches, and if that refetch
-// fails the earlier answer is out of date.
+// billingProfileCard chooses what the card shows. Only 'profile' and 'absent'
+// have a button. An error counts more than older data, because after a save
+// that is out of date.
 export function billingProfileCard(q: { data: unknown; isError: boolean }): BillingProfileCard {
   if (q.isError) return 'error'
   if (q.data === undefined) return 'loading'

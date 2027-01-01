@@ -1,11 +1,9 @@
-// How the dashboard shows an activity line (ADR-128). The backend builds
-// every word of a line; this file only formats money and times, turns a link
-// into a route, maps the tone to a colour and groups rows by day. No event
-// words live here. Plain data in, plain data out, so the unit tests can check
-// it without rendering.
+// How the dashboard shows the activity (ADR-128). The server writes all the
+// words. Here we only format money and times, make links, choose colors and
+// group rows by day. Never add words for an event here.
 //
-// Times use the account's timezone, passed in. <ActivityList> always passes
-// one (useTenantTimezone); with none, a helper uses the browser's zone.
+// Times are in the zone that is passed in. ActivityList always passes the
+// account's. Without one, the browser's is used.
 
 import type { ActivityActor } from './gen/schemas/activityActor'
 import type { ActivityLine } from './gen/schemas/activityLine'
@@ -13,8 +11,8 @@ import type { ActivityLink } from './gen/schemas/activityLink'
 import type { ActivityMoney } from './gen/schemas/activityMoney'
 import { formatCents } from './money'
 
-// The four tones, one meaning each (ADR-128 rule 7). The words carry the
-// meaning; the dot only repeats it. Green is for money only.
+// The colors, each with one meaning (ADR-128). The words say the same, so
+// nobody has to see the color. Green is only for money.
 export const TONES = {
   neutral: { dot: 'bg-muted-foreground', problem: 'text-muted-foreground' },
   success: { dot: 'bg-success', problem: 'text-success-foreground' },
@@ -24,19 +22,19 @@ export const TONES = {
 
 export type Tone = keyof typeof TONES
 
-// toneOf reads a line's tone. A tone this dashboard does not know reads as
-// neutral, so a newer server never draws a row without a dot.
+// toneOf returns the color of a line. An unknown one from a newer server
+// becomes neutral, so that every row has a dot.
 export function toneOf(tone: string | undefined): Tone {
   return tone && tone in TONES ? (tone as Tone) : 'neutral'
 }
 
-// money prints an amount in its own currency, never the workspace default.
+// money shows an amount in its own currency, never in the account's default.
 export function money(m: ActivityMoney): string {
   return formatCents(m.cents, m.currency)
 }
 
-// actorText words who did it, as the backend's activity.ActorText does. It
-// is the meta line's last part.
+// actorText says who did it, in the same words as ActorText on the server. It
+// is the last part of the small line.
 export function actorText(actor: ActivityActor | undefined): string {
   if (!actor) return ''
   switch (actor.kind) {
@@ -54,14 +52,10 @@ export function actorText(actor: ActivityActor | undefined): string {
   return ''
 }
 
-// linkRoute is the dashboard route for a link part, or null when there is
-// none; the part then shows as plain text. A subscription has no page of
-// its own: the customer's page shows their plan. Credit notes have none
-// either, so the link opens the credit-note list filtered to that number.
-// Known limit: that list filters in the browser over the 100 newest notes
-// (the list API has no search parameter), so for an account with more than
-// 100 notes an older note's link shows "No credit notes match your search".
-// Adding search to the list API would lift it.
+// linkRoute returns the page for a link, or null for plain text. A subscription
+// has no page, so go to its customer. A credit note has none either, so go to
+// the list of credit notes, filtered by its number. That list searches only in
+// the 100 newest notes, so for an older one it finds nothing.
 export function linkRoute(link: ActivityLink): string | null {
   switch (link.kind) {
     case 'invoice':
@@ -80,13 +74,13 @@ function parts(iso: string, tz: string | undefined, opts: Intl.DateTimeFormatOpt
   return out
 }
 
-// dayKey is the calendar day an instant falls on in the zone, as yyyy-mm-dd.
+// dayKey returns the day of a time in the zone, as yyyy-mm-dd.
 export function dayKey(iso: string, tz: string | undefined): string {
   const p = parts(iso, tz, { year: 'numeric', month: '2-digit', day: '2-digit' })
   return `${p.year}-${p.month}-${p.day}`
 }
 
-// dayLabel is a day header: "Feb 1, 2027".
+// dayLabel is the heading of a day: "Feb 1, 2027".
 export function dayLabel(iso: string, tz: string | undefined): string {
   return new Date(iso).toLocaleDateString('en-US', {
     year: 'numeric', month: 'short', day: 'numeric',
@@ -94,7 +88,7 @@ export function dayLabel(iso: string, tz: string | undefined): string {
   })
 }
 
-// timeOfDay is a row's time, under its day header: "10:00 AM".
+// timeOfDay is the time of a row, below the heading of its day: "10:00 AM".
 export function timeOfDay(iso: string, tz: string | undefined): string {
   return new Date(iso).toLocaleTimeString('en-US', {
     hour: 'numeric', minute: '2-digit',
@@ -102,8 +96,8 @@ export function timeOfDay(iso: string, tz: string | undefined): string {
   })
 }
 
-// partTime is a time inside the meta line ("Expires Nov 1, 2026, 9:00 AM").
-// The card header names the zone, so the part does not.
+// partTime is a time inside the small line, such as "Expires Nov 1, 2026, 9:00
+// AM". The zone is at the top of the card.
 export function partTime(iso: string, tz: string | undefined): string {
   return new Date(iso).toLocaleString('en-US', {
     year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
@@ -111,15 +105,14 @@ export function partTime(iso: string, tz: string | undefined): string {
   })
 }
 
-// zoneName is the zone as the dashboard's formatDateTime names it:
-// "GMT+5:30" for Asia/Kolkata, "EST" or "EDT" for America/New_York.
+// zoneName is the name of the zone as in formatDateTime: "GMT+5:30" for
+// Asia/Kolkata, "EST" or "EDT" for America/New_York.
 function zoneName(iso: string, tz: string | undefined): string {
   return parts(iso, tz, { timeZoneName: 'short' }).timeZoneName ?? ''
 }
 
-// zoneHeader names the zone the card's times are in, once per card: "Times
-// in GMT+5:30". A zone with summer time can name two ("Times in EST / EDT")
-// when the rows fall on both sides of a change.
+// zoneHeader names the zone of all times in the card: "Times in GMT+5:30". With
+// summer time it can be two ("Times in EST / EDT").
 export function zoneHeader(isos: readonly string[], tz: string | undefined): string {
   const names: string[] = []
   for (const iso of isos) {
@@ -129,9 +122,8 @@ export function zoneHeader(isos: readonly string[], tz: string | undefined): str
   return names.length > 0 ? `Times in ${names.join(' / ')}` : ''
 }
 
-// lineTimes is every instant the lines show: each row's time and every time
-// part in its meta line. The zone header is built from all of them, so it
-// names every zone name the card's times are in.
+// lineTimes returns every time that the lines show, in the rows and in their
+// small lines, so that zoneHeader can name every zone.
 export function lineTimes(lines: readonly ActivityLine[]): string[] {
   const out: string[] = []
   for (const line of lines) {
@@ -144,15 +136,15 @@ export function lineTimes(lines: readonly ActivityLine[]): string[] {
 }
 
 export interface ActivityDay {
-  // The day on the account calendar, yyyy-mm-dd. The header's <time>
-  // element carries it, not a row's instant (which can be the UTC day before).
+  // The day in the account's zone, as yyyy-mm-dd, for the <time> element. The
+  // day in UTC can be another one.
   key: string
   label: string
   lines: ActivityLine[]
 }
 
-// groupByDay puts the lines under day headers, keeping the server's order. A day that comes back after
-// another day gets a header again, so the order is never changed here.
+// groupByDay puts the lines under headings of days. It never changes the order
+// of the server. If a day comes again later, it gets a second heading.
 export function groupByDay(lines: readonly ActivityLine[], tz: string | undefined): ActivityDay[] {
   const days: ActivityDay[] = []
   for (const line of lines) {
